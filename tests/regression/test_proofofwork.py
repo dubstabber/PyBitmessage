@@ -8,15 +8,13 @@ PoW is the anti-spam gate for every network object: a nonce is valid when
 
 where ``target = 2**64 / (nonceTrialsPerByte * (L + 8 + extra + ttl*(L+8+extra)/2**16))``.
 
-The ``proofofwork`` module itself does **not import** on Python 3.14 yet -- it
-pulls in ``bmconfigparser`` which uses the removed
-``configparser.SafeConfigParser`` (see the port-status tracker). So this file:
+This file:
 
 * verifies the *algorithm* directly against :func:`highlevelcrypto.double_sha512`
-  (green now) -- this is the byte-exact check a receiving node performs, and it
+  -- this is the byte-exact check a receiving node performs, and it
   must not drift during the port; and
-* keeps an ``xfail`` guard that imports the real module, which will flip to
-  ``XPASS`` the moment the SafeConfigParser breakage is fixed.
+* imports the real ``proofofwork`` module and checks it against the reference
+  (unblocked by the Phase-0 ``bmconfigparser`` fix; a failure is a regression).
 
 It also pins a genuine Python 2->3 hazard: ``getTarget`` uses ``/``, which was
 floor division in Py2 and is true (float) division in Py3, subtly changing the
@@ -117,13 +115,8 @@ def test_get_target_python2_vs_python3_division_hazard():
 
 
 # --------------------------------------------------------------------------- #
-# The real module (currently blocked by a Py3.12 stdlib removal)              #
+# The real module (unblocked by the Phase-0 bmconfigparser fix)               #
 # --------------------------------------------------------------------------- #
-@pytest.mark.known_python3_breakage(
-    "proofofwork imports bmconfigparser -> configparser.SafeConfigParser "
-    "(removed in Python 3.12). Fix bmconfigparser to flip this XPASS."
-)
-@pytest.mark.xfail(strict=False, reason="SafeConfigParser removed in Py3.12")
 def test_real_proofofwork_module_matches_reference():
     import proofofwork  # noqa: PLC0415 - intentionally deferred
 

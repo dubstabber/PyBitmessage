@@ -2,10 +2,9 @@
 Regression tests for the Bitmessage wire protocol primitives in
 :mod:`protocol`.
 
-``protocol`` does not import on Python 3.14 yet -- it transitively imports
-``bmconfigparser`` (``configparser.SafeConfigParser``, removed in 3.12). So the
-behavioral tests here are ``xfail(strict=False)`` and will flip to ``XPASS``
-once that import is fixed. They document the byte-exact wire behavior the port
+These were ``xfail`` until the Phase-0 ``bmconfigparser`` fix
+(``SafeConfigParser`` -> ``ConfigParser``) landed; they are now hard
+regression guards. They document the byte-exact wire behavior the port
 must preserve (message header framing, checksum, object headers), which is
 consensus-critical: any drift changes what peers accept.
 
@@ -16,15 +15,8 @@ import hashlib
 
 import pytest
 
-# Entire module is expected to fail at import today.
 pytestmark = [
     pytest.mark.network,
-    pytest.mark.xfail(
-        strict=False,
-        reason="protocol imports bmconfigparser -> SafeConfigParser (removed in "
-        "Python 3.12); fix bmconfigparser to enable these.",
-    ),
-    pytest.mark.known_python3_breakage("SafeConfigParser cascade blocks protocol"),
 ]
 
 MAGIC = b"\xe9\xbe\xb4\xd9"  # Bitmessage network magic

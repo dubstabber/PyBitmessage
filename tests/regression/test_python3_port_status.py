@@ -12,13 +12,19 @@ This is the map of the upgrade, expressed as tests:
   test flips to ``XPASS``, giving the maintainer a precise, automatically
   updating progress bar of the migration.
 
-Root causes captured:
+Root causes captured (fixed in Phase 0, 2026-08):
 
-* ``SafeConfigParser`` -- removed in Python 3.12. ``bmconfigparser`` subclasses
-  it; the fix is a one-line change to ``configparser.ConfigParser`` (an alias
-  for the same class since 3.2). This single fix should unblock ~11 modules.
-* ``distutils`` -- removed in Python 3.12. Replace ``distutils.version`` with
-  ``packaging.version``.
+* ``SafeConfigParser`` -- removed in Python 3.12. ``bmconfigparser`` subclassed
+  it; fixed with a one-line change to ``configparser.ConfigParser`` (an alias
+  for the same class since 3.2). Unblocked ~13 modules.
+* ``distutils`` -- removed in Python 3.12. ``helper_startup`` now uses a plain
+  tuple comparison instead of ``distutils.version.StrictVersion``.
+
+Still broken:
+
+* ``asyncore``/``smtpd`` -- removed in Python 3.12/3.14. Blocks only
+  ``class_smtpServer`` (config-gated, never imported at boot); Phase 3/4
+  decides between an ``aiosmtpd`` port and removal.
 
 Run ``pytest tests/regression/test_python3_port_status.py -v`` to see the
 current state of the migration at a glance.
@@ -27,7 +33,7 @@ import importlib
 
 import pytest
 
-# Modules confirmed importable on Python 3.14 (2026-08).
+# Modules confirmed importable on Python 3.14 (2026-08, incl. Phase 0 fixes).
 IMPORTABLE_NOW = [
     "addresses",
     "highlevelcrypto",
@@ -49,27 +55,35 @@ IMPORTABLE_NOW = [
     "network.dandelion",
     "network.asyncore_pollchoose",
     "network.tls",
+    # unblocked by Phase 0 (SafeConfigParser -> ConfigParser):
+    "bmconfigparser",
+    "protocol",
+    "helper_msgcoding",
+    "proofofwork",
+    "inventory",
+    "l10n",
+    "api",
+    "network.bmproto",
+    "network.connectionpool",
+    "network.tcp",
+    "network.proxy",
+    "network.socks5",
+    "network.socks4a",
+    # unblocked by Phase 0 (distutils.StrictVersion -> tuple compare):
+    "helper_bitcoin",
+    "debug",
+    # unblocked by Phase 0 (sqlite3.version removed in 3.14; boot gate fixed):
+    "depends",
+    "shutdown",
+    "storage.sqlite",
+    "storage.filesystem",
 ]
 
 # Modules that fail to import today, with the root cause of each.
 BROKEN_NOW = [
-    # cause: configparser.SafeConfigParser removed in Python 3.12
-    ("bmconfigparser", "SafeConfigParser"),
-    ("protocol", "SafeConfigParser"),
-    ("helper_msgcoding", "SafeConfigParser"),
-    ("proofofwork", "SafeConfigParser"),
-    ("inventory", "SafeConfigParser"),
-    ("l10n", "SafeConfigParser"),
-    ("api", "SafeConfigParser"),
-    ("network.bmproto", "SafeConfigParser"),
-    ("network.connectionpool", "SafeConfigParser"),
-    ("network.tcp", "SafeConfigParser"),
-    ("network.proxy", "SafeConfigParser"),
-    ("network.socks5", "SafeConfigParser"),
-    ("network.socks4a", "SafeConfigParser"),
-    # cause: distutils removed in Python 3.12
-    ("helper_bitcoin", "distutils"),
-    ("debug", "distutils"),
+    # cause: stdlib asyncore (removed 3.12) and smtpd (removed 3.12) --
+    # optional feature, config-gated behind `smtpd` in bitmessagemain
+    ("class_smtpServer", "asyncore/smtpd"),
 ]
 
 

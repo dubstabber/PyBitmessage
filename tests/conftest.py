@@ -30,8 +30,18 @@ or with coverage::
 """
 import os
 import sys
+import tempfile
 
 import pytest
+
+# --- Sandbox the application data directory ----------------------------------
+# Importing some application modules (``debug``, ``api`` -> ``helper_startup
+# .loadConfig()``) creates or *migrates* keys.dat in the appdata folder as an
+# import side effect. Point BITMESSAGE_HOME at a throwaway directory before
+# anything imports them, so running the test suite can never touch a user's
+# real ~/.config/PyBitmessage. ``setdefault`` keeps an explicit override.
+os.environ.setdefault(
+    "BITMESSAGE_HOME", tempfile.mkdtemp(prefix="pybitmessage-tests-"))
 
 # --- Make the application source importable ---------------------------------
 # The app lives in ``src/`` (``pybitmessage`` at the repo root is a symlink to

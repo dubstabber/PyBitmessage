@@ -56,9 +56,14 @@ pytest tests/ --cov=src             # with coverage
 ## Baseline (Python 3.14.6, OpenSSL 3.5.7, 2026-08)
 
 ```
-80 passed, 21 xfailed
+104 passed, 2 xfailed        # after Phase 0 (boot fixes) landed
 ```
 
-All 21 xfails are the documented Python 3.12+ stdlib-removal breakages
-(`SafeConfigParser`, `distutils`, `collections.Hashable`). See
+Pre-Phase-0 baseline was `80 passed, 21 xfailed`; the Phase 0 boot fixes
+(`SafeConfigParser` → `ConfigParser`, `distutils` removal, the Py3 exit gate,
+`sqlite3.version`) flipped 20 xfails to XPASS and they were promoted to hard
+regression guards. The 2 remaining xfails are the documented breakages still
+outstanding: `class_smtpServer` (stdlib `asyncore`/`smtpd` removed; config-gated
+optional feature) and the vendored `umsgpack` fallback (`collections.Hashable`,
+removed in 3.10; scheduled for deletion with the dependency cleanup). See
 `docs/modernization/` for the full analysis and remediation roadmap.
