@@ -2,7 +2,6 @@
 Message encoding end decoding functions
 """
 
-import string
 import zlib
 
 import messagetypes
@@ -72,12 +71,18 @@ class MsgEncode(object):
 
     def encodeSimple(self, message):
         """Handle simple encoding"""
-        self.data = 'Subject:%(subject)s\nBody:%(body)s' % message
+        # The wire carries bytes, and the message length field must count
+        # encoded bytes (they differ from characters for non-ASCII text).
+        self.data = (
+            'Subject:%(subject)s\nBody:%(body)s' % message).encode('utf-8')
         self.length = len(self.data)
 
     def encodeTrivial(self, message):
         """Handle trivial encoding"""
-        self.data = message['body']
+        body = message['body']
+        if isinstance(body, str):
+            body = body.encode('utf-8')
+        self.data = body
         self.length = len(self.data)
 
 
@@ -100,14 +105,14 @@ class MsgDecode(object):
     def decodeExtended(self, data):
         """Handle extended encoding"""
         dc = zlib.decompressobj()
-        tmp = ""
+        tmp = b""
         while len(tmp) <= config.safeGetInt("zlib", "maxsize"):
             try:
                 got = dc.decompress(
                     data, config.safeGetInt("zlib", "maxsize")
                     + 1 - len(tmp))
                 # EOF
-                if got == "":
+                if got == b"":
                     break
                 tmp += got
                 data = dc.unconsumed_tail
@@ -118,10 +123,19 @@ class MsgDecode(object):
             raise DecompressionSizeException(len(tmp))
 
         try:
-            tmp = msgpack.loads(tmp)
+            try:
+                # Decode msgpack strings with replacement characters so a
+                # peer sending invalid UTF-8 cannot crash the unpacker
+                # (py2's unpackers returned raw bytes and the values were
+                # decoded with 'replace' later).
+                tmp = msgpack.loads(tmp, unicode_errors='replace')
+            except TypeError:
+                # fallback unpackers without the unicode_errors keyword
+                tmp = msgpack.loads(tmp)
         # pylint: disable=no-member
         except (msgpack.exceptions.UnpackException,
-                msgpack.exceptions.ExtraData):
+                msgpack.exceptions.ExtraData,
+                ValueError):
             logger.error("Error msgunpacking message")
             raise MsgDecodeException("Error msgunpacking message")
 
@@ -144,7 +158,11 @@ class MsgDecode(object):
 
     def decodeSimple(self, data):
         """Handle simple encoding"""
-        bodyPositionIndex = string.find(data, '\nBody:')
+        # Decrypted wire payloads arrive as bytes; the module-level
+        # string.find() this used was removed in Python 3.
+        if isinstance(data, bytes):
+            data = data.decode('utf-8', 'replace')
+        bodyPositionIndex = data.find('\nBody:')
         if bodyPositionIndex > 1:
             subject = data[8:bodyPositionIndex]
             # Only save and show the first 500 characters of the subject.

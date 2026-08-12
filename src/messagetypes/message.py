@@ -13,21 +13,21 @@ class Message(MsgBase):
     """Encapsulate a message"""
     # pylint: disable=attribute-defined-outside-init
 
+    @staticmethod
+    def _as_text(value):
+        """UTF-8 and variable type validator: text in, text out, '' else"""
+        # msgpack yields str on py3 (bytes came from py2-era unpackers);
+        # any other type is a malformed message and becomes ''.
+        if isinstance(value, bytes):
+            return value.decode('utf-8', 'replace')
+        if isinstance(value, str):
+            return value
+        return ''
+
     def decode(self, data):
         """Decode a message"""
-        # UTF-8 and variable type validator
-        subject = data.get("subject", "")
-        body = data.get("body", "")
-        try:
-            data["subject"] = subject.decode('utf-8', 'replace')
-        except:
-            data["subject"] = ''
-
-        try:
-            data["body"] = body.decode('utf-8', 'replace')
-        except:
-            data["body"] = ''
-
+        data["subject"] = self._as_text(data.get("subject", ""))
+        data["body"] = self._as_text(data.get("body", ""))
         self.subject = data["subject"]
         self.body = data["body"]
 

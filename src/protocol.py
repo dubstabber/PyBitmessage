@@ -433,11 +433,17 @@ def assembleVersionMessage(
     return CreatePacket(b'version', payload)
 
 
-def assembleErrorMessage(fatal=0, banTime=0, inventoryVector='', errorText=''):
+def assembleErrorMessage(fatal=0, banTime=0, inventoryVector=b'', errorText=b''):
     """
     Construct the payload of an error message,
     return the resulting bytes of running `CreatePacket` on it
     """
+    # Callers historically pass human-readable str error texts; the wire
+    # wants bytes, and the varint lengths must count encoded bytes.
+    if isinstance(inventoryVector, str):
+        inventoryVector = inventoryVector.encode('utf-8')
+    if isinstance(errorText, str):
+        errorText = errorText.encode('utf-8')
     payload = encodeVarint(fatal)
     payload += encodeVarint(banTime)
     payload += encodeVarint(len(inventoryVector))
@@ -527,9 +533,9 @@ def decryptAndCheckPubkeyPayload(data, address):
         readPosition = 0
         # bitfieldBehaviors = decryptedData[readPosition:readPosition + 4]
         readPosition += 4
-        pubSigningKey = '\x04' + decryptedData[readPosition:readPosition + 64]
+        pubSigningKey = b'\x04' + decryptedData[readPosition:readPosition + 64]
         readPosition += 64
-        pubEncryptionKey = '\x04' + decryptedData[readPosition:readPosition + 64]
+        pubEncryptionKey = b'\x04' + decryptedData[readPosition:readPosition + 64]
         readPosition += 64
         specifiedNonceTrialsPerByteLength = decodeVarint(
             decryptedData[readPosition:readPosition + 10])[1]

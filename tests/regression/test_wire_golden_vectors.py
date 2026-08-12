@@ -12,11 +12,11 @@ Sources of truth, in order of authority:
   ``!L12sL4s`` = magic 0xE9BEB4D9, NUL-padded command, payload length,
   ``sha512(payload)[:4]``.
 
-Tests marked ``xfail(strict=True)`` document the known py3 breaks the
-Phase 2 sweep must fix (`ackDataHasAValidHeader` str ``rstrip``,
-``assembleErrorMessage`` str defaults, the SIMPLE codec's removed
-``string.find`` and char-counted lengths, the EXTENDED decoder's
-``"" += bytes``); the sweep flips them to hard guards.
+These were committed as ``xfail(strict=True)`` before the Phase 2 sweep
+landed (`ackDataHasAValidHeader` str ``rstrip``, ``assembleErrorMessage``
+str defaults, the SIMPLE codec's removed ``string.find`` and char-counted
+lengths, the EXTENDED decoder's ``"" += bytes``); with the sweep applied
+they are hard guards.
 """
 import hashlib
 import struct
@@ -34,11 +34,6 @@ from helper_msgcoding import (
 from bmconfigparser import config
 
 pytestmark = pytest.mark.network
-
-XFAIL_WIRE = pytest.mark.xfail(
-    strict=True,
-    reason="known py3 str/bytes break; the Phase 2 wire sweep fixes it",
-)
 
 MAGIC = 0xE9BEB4D9
 
@@ -151,7 +146,6 @@ def test_assemble_error_message_with_bytes_args():
     assert payload[38:] == b"Too many connections"
 
 
-@XFAIL_WIRE
 def test_assemble_error_message_defaults():
     """The no-argument form must produce a valid empty error packet."""
     packet = protocol.assembleErrorMessage(errorText=b"time offset too big")
@@ -168,12 +162,10 @@ def _valid_ackdata(payload=b"ack object payload"):
     return protocol.CreatePacket(b"object", payload)
 
 
-@XFAIL_WIRE
 def test_ackdata_valid_header_accepted():
     assert objectProcessor.ackDataHasAValidHeader(_valid_ackdata()) is True
 
 
-@XFAIL_WIRE
 def test_ackdata_wrong_command_rejected():
     """A non-object command passes every early check, then must fail."""
     assert objectProcessor.ackDataHasAValidHeader(
@@ -204,7 +196,6 @@ def test_ackdata_bad_checksum_rejected():
 # --------------------------------------------------------------------------- #
 # Message codecs                                                              #
 # --------------------------------------------------------------------------- #
-@XFAIL_WIRE
 def test_encode_simple_produces_utf8_bytes_with_byte_length():
     """
     The wire needs bytes; the length must count bytes, not characters
@@ -218,7 +209,6 @@ def test_encode_simple_produces_utf8_bytes_with_byte_length():
     assert encoded.length == len(expected)
 
 
-@XFAIL_WIRE
 def test_decode_simple_from_wire_bytes():
     """decodeSimple is fed decrypted wire *bytes*."""
     decoded = MsgDecode(
@@ -227,7 +217,6 @@ def test_decode_simple_from_wire_bytes():
     assert decoded.body == "world"
 
 
-@XFAIL_WIRE
 def test_decode_simple_non_ascii_utf8():
     decoded = MsgDecode(
         BITMESSAGE_ENCODING_SIMPLE,
@@ -236,7 +225,6 @@ def test_decode_simple_non_ascii_utf8():
     assert decoded.body == "wörld"
 
 
-@XFAIL_WIRE
 def test_decode_trivial_from_wire_bytes():
     """TRIVIAL has no Subject header: the whole payload is the body."""
     decoded = MsgDecode(BITMESSAGE_ENCODING_TRIVIAL, b"just a body")
@@ -244,7 +232,6 @@ def test_decode_trivial_from_wire_bytes():
     assert decoded.body == "just a body"
 
 
-@XFAIL_WIRE
 def test_extended_codec_roundtrip():
     message = {"subject": "extended subject", "body": "extended body"}
     encoded = MsgEncode(message, BITMESSAGE_ENCODING_EXTENDED)
@@ -254,7 +241,6 @@ def test_extended_codec_roundtrip():
     assert decoded.body == "extended body"
 
 
-@XFAIL_WIRE
 def test_extended_codec_roundtrip_non_ascii():
     message = {"subject": "héllo ☃", "body": "wörld"}
     encoded = MsgEncode(message, BITMESSAGE_ENCODING_EXTENDED)
@@ -263,7 +249,6 @@ def test_extended_codec_roundtrip_non_ascii():
     assert decoded.body == message["body"]
 
 
-@XFAIL_WIRE
 def test_extended_decoder_zlib_bomb_capped():
     """A zlib bomb must raise DecompressionSizeException, not expand."""
     maxsize = config.safeGetInt("zlib", "maxsize")
