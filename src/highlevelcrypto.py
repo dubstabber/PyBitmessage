@@ -130,8 +130,14 @@ def pointMult(secret):
     >>> File "highlevelcrypto.py", line 54, in pointMult
     >>>  group = OpenSSL.EC_KEY_get0_group(k)
     >>> WindowsError: exception: access violation reading 0x0000000000000008
+
+    The retry loop works around that rare transient failure, but it is
+    bounded: a *persistent* OpenSSL failure (e.g. a broken binding after
+    an OpenSSL upgrade) must surface as an error instead of the busy-hang
+    the old ``while True`` produced.
     """
-    while True:
+    for _ in range(10):
+        k = priv_key = pub_key = None
         try:
             k = OpenSSL.EC_KEY_new_by_curve_name(
                 OpenSSL.get_curve('secp256k1'))
@@ -155,9 +161,18 @@ def pointMult(secret):
             traceback.print_exc()
             time.sleep(0.2)
         finally:
-            OpenSSL.EC_POINT_free(pub_key)
-            OpenSSL.BN_free(priv_key)
-            OpenSSL.EC_KEY_free(k)
+            # Guarded: with an early ctypes failure the later handles were
+            # never assigned, and the old unconditional frees turned the
+            # original error into a NameError from this finally block.
+            if pub_key is not None:
+                OpenSSL.EC_POINT_free(pub_key)
+            if priv_key is not None:
+                OpenSSL.BN_free(priv_key)
+            if k is not None:
+                OpenSSL.EC_KEY_free(k)
+
+    raise RuntimeError(
+        'pointMult failed permanently: OpenSSL EC operations are broken')
 
 
 # Encryption
@@ -234,5 +249,8 @@ def verify(msg, sig, hexPubkey, digestAlg=None):
     try:
         return makePubCryptor(hexPubkey).verify(
             sig, msg, digest_alg=_choose_digest_alg(digestAlg))
-    except:
+    except Exception:
+        # Fail closed on any crypto error (malformed pubkey, bad DER sig),
+        # but let KeyboardInterrupt/SystemExit propagate -- the old bare
+        # except swallowed those too.
         return False

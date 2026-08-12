@@ -20,7 +20,14 @@ except ValueError:
     try:
         from Crypto.Hash import RIPEMD160
     except ImportError:
-        RIPEMD160Hash = None
+        # Fail loudly at import time. A silent ``RIPEMD160Hash = None``
+        # here used to surface much later as a cryptic "'NoneType' object
+        # is not callable" in the middle of address generation.
+        raise ImportError(
+            'PyBitmessage requires RIPEMD160, but this OpenSSL build'
+            ' exposes no ripemd160 through hashlib and pycryptodome is'
+            ' not installed. Install pycryptodome to proceed.'
+        ) from None
     else:
         RIPEMD160Hash = RIPEMD160.new
 else:
