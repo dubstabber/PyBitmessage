@@ -339,3 +339,76 @@ def test_pubkey_pow_target_matches_the_network_check():
         defaults.networkDefaultPayloadLengthExtraBytes)
     assert old_target > network_target
     assert protocol is not None
+
+
+# --------------------------------------------------------------------------- #
+# Parameter validation and reachable error codes                              #
+# --------------------------------------------------------------------------- #
+def test_as_number_coerces_numeric_strings():
+    """py2 multiplied strings by repetition: '2' became 2222222222"""
+    coerce = api_module.BMRPCDispatcher._as_number
+    assert coerce('2', 'x') == 2
+    assert coerce(2, 'x') == 2
+    assert coerce(2.5, 'x') == 2.5
+
+
+@pytest.mark.parametrize('bad', ['abc', None, [], {}, 'two'])
+def test_as_number_rejects_non_numbers(bad):
+    with pytest.raises(api_module.APIError) as caught:
+        api_module.BMRPCDispatcher._as_number(bad, 'totalDifficulty')
+    assert caught.value.faultCode == 28
+    assert 'totalDifficulty' in caught.value.faultString
+
+
+def test_arity_check_sees_through_the_legacy_wrapper():
+    """The json wrapper is a bare *args closure.
+
+    ``func.__code__.co_argcount`` on it is 0, so every wrong-arity
+    message under the legacy variant claimed the command "takes at most
+    0 parameters". functools.wraps + inspect.signature reports the real
+    handler's parameters instead.
+    """
+    import functools
+    import inspect
+
+    def handler(self, first, second, third=None):
+        """a stand-in for an API command"""
+
+    @functools.wraps(handler)
+    def wrapper(*args):
+        return handler(*args)
+
+    positional = [
+        parameter
+        for parameter in inspect.signature(wrapper).parameters.values()
+        if parameter.kind in (
+            parameter.POSITIONAL_ONLY, parameter.POSITIONAL_OR_KEYWORD)
+    ][1:]
+    assert len(positional) == 3
+    assert len([p for p in positional if p.default is p.empty]) == 2
+
+
+def test_legacy_wrapper_is_introspectable():
+    """The real handlers must carry __wrapped__ under the legacy variant"""
+    with open(api_module.__file__) as src:
+        source = src.read()
+    assert '@functools.wraps(func)' in source
+    assert 'func.__code__.co_argcount' not in source
+
+
+def test_delete_address_reports_a_missing_address():
+    """remove_section() returns False, it never raises: error 13 was dead"""
+    dispatcher = api_module.BMRPCDispatcher()
+    dispatcher._method = 'deleteAddress'   # set by _handle_request normally
+    with pytest.raises(api_module.APIError) as caught:
+        dispatcher.HandleDeleteAddress('BM-2cWy7cvHoq3f1rYMerRJp8PT653jjSuEdY')
+    assert caught.value.faultCode == 13
+
+
+def test_leave_chan_distinguishes_unknown_from_not_a_chan():
+    """safeGetBoolean is False for an absent section too"""
+    dispatcher = api_module.BMRPCDispatcher()
+    dispatcher._method = 'leaveChan'
+    with pytest.raises(api_module.APIError) as caught:
+        dispatcher.HandleLeaveChan('BM-2cWy7cvHoq3f1rYMerRJp8PT653jjSuEdY')
+    assert caught.value.faultCode == 13

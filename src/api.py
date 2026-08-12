@@ -61,8 +61,10 @@ For further examples please reference `.tests.test_api`.
 
 import base64
 import errno
+import functools
 import hashlib
 import hmac
+import inspect
 import json
 import random
 import socket
@@ -374,6 +376,7 @@ class command(object):  # pylint: disable=too-few-public-methods
 
         if config.safeGet(
                 'bitmessagesettings', 'apivariant') == 'legacy':
+            @functools.wraps(func)
             def wrapper(*args):
                 """
                 A wrapper for legacy apivariant which dumps the result
@@ -382,6 +385,10 @@ class command(object):  # pylint: disable=too-few-public-methods
                 result = func(*args)
                 return result if isinstance(result, (int, str)) \
                     else json.dumps(result, indent=4)
+            # functools.wraps sets __wrapped__, so inspect.signature()
+            # in the wrong-arity handler reports the *handler's*
+            # parameters. Without it every complaint read "takes at most
+            # 0 parameters", because the wrapper is a bare *args closure.
             wrapper.__doc__ = func.__doc__
         else:
             wrapper = func
@@ -549,6 +556,22 @@ class BMRPCDispatcher(object):
             raise APIError(
                 21, 'The address generator did not answer within %i seconds'
                 % BMRPCDispatcher._GENERATOR_TIMEOUT)
+
+    @staticmethod
+    def _as_number(value, name):
+        """Coerce an API numeric parameter, or fail with error 28.
+
+        py2 compared and multiplied str operands happily; py3 either
+        raises a bare TypeError (which surfaced as the catch-all
+        "Unexpected API Failure") or, worse, repeats the string.
+        """
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                raise APIError(
+                    28, 'Invalid parameter: %s must be a number' % name)
+        return value
 
     def _decode_text(self, text):
         """Decode a base64 field that is documented to carry text.
@@ -840,6 +863,12 @@ class BMRPCDispatcher(object):
           (as opposed to a 19 byte hash).
         """
 
+        # A str here used to multiply by *repetition*: totalDifficulty='2'
+        # produced noncetrialsperbyte = 2222222222, i.e. an address
+        # nobody can afford to send to.
+        totalDifficulty = self._as_number(totalDifficulty, 'totalDifficulty')
+        smallMessageDifficulty = self._as_number(
+            smallMessageDifficulty, 'smallMessageDifficulty')
         nonceTrialsPerByte = self.config.get(
             'bitmessagesettings', 'defaultnoncetrialsperbyte'
         ) if not totalDifficulty else int(
@@ -915,9 +944,14 @@ class BMRPCDispatcher(object):
             raise APIError(
                 3, 'The stream number must be 1 (or 0 which means'
                 ' auto-select). Others aren\'t supported.')
-        if numberOfAddresses == 0:
+        # py2 compared str to int without complaint; py3 raises a bare
+        # TypeError that reached the client as 'Unexpected API Failure'
+        numberOfAddresses = self._as_number(
+            numberOfAddresses, 'numberOfAddresses')
+        if numberOfAddresses < 1:
             raise APIError(
-                4, 'Why would you ask me to generate 0 addresses for you?')
+                4, 'Why would you ask me to generate %i addresses for you?'
+                % numberOfAddresses)
         if numberOfAddresses > 999:
             raise APIError(
                 5, 'You have (accidentally?) specified too many addresses to'
@@ -1053,6 +1087,11 @@ class BMRPCDispatcher(object):
         """
         self._verifyAddress(address)
         address = addBMIfNotPresent(address)
+        # safeGetBoolean is False for an absent section too, so an
+        # address this node never had was reported as "not a chan"
+        if not self.config.has_section(address):
+            raise APIError(
+                13, 'Could not find this address in your keys.dat file.')
         if not self.config.safeGetBoolean(address, 'chan'):
             raise APIError(
                 25, 'Specified address is not a chan address.'
@@ -1074,9 +1113,10 @@ class BMRPCDispatcher(object):
         """
         self._verifyAddress(address)
         address = addBMIfNotPresent(address)
-        try:
-            self.config.remove_section(address)
-        except configparser.NoSectionError:
+        # remove_section() *returns* False for a missing section, it does
+        # not raise, so error 13 was unreachable and deleting an address
+        # this node never had reported success.
+        if not self.config.remove_section(address):
             raise APIError(
                 13, 'Could not find this address in your keys.dat file.')
         self.config.save()
@@ -1768,17 +1808,26 @@ class BMRPCDispatcher(object):
             if 'argument' not in str(e):
                 raise APIError(21, msg)
             argcount = len(params)
-            maxcount = func.__code__.co_argcount
+            # signature(), not __code__: it follows __wrapped__ through
+            # the legacy json wrapper to the real handler.
+            positional = [
+                parameter
+                for parameter in inspect.signature(func).parameters.values()
+                if parameter.kind in (
+                    parameter.POSITIONAL_ONLY, parameter.POSITIONAL_OR_KEYWORD)
+            ][1:]  # drop self
+            maxcount = len(positional)
+            mincount = len([
+                parameter for parameter in positional
+                if parameter.default is parameter.empty])
             if argcount > maxcount:
                 msg = (
                     'Command %s takes at most %s parameters (%s given)'
                     % (method, maxcount, argcount))
-            else:
-                mincount = maxcount - len(func.__defaults__ or [])
-                if argcount < mincount:
-                    msg = (
-                        'Command %s takes at least %s parameters (%s given)'
-                        % (method, mincount, argcount))
+            elif argcount < mincount:
+                msg = (
+                    'Command %s takes at least %s parameters (%s given)'
+                    % (method, mincount, argcount))
             raise APIError(0, msg)
         finally:
             state.last_api_response = time.time()
