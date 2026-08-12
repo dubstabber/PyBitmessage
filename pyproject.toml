@@ -133,3 +133,55 @@ pybitmessage = [
 
 [tool.setuptools.dynamic]
 version = {attr = "pybitmessage.version.softwareVersion"}
+
+# ---------------------------------------------------------------------------
+# Tool configuration (moved from the retired tox.ini; flake8/pycodestyle do
+# not read pyproject.toml and stay in setup.cfg)
+# ---------------------------------------------------------------------------
+
+[tool.coverage.run]
+source = ["src"]
+omit = [
+    "tests.py",
+    "*/tests/*",
+    "src/bitmessagekivy/*",
+    "src/version.py",
+]
+
+[tool.coverage.report]
+ignore_errors = true
+
+[tool.pylint.main]
+init-hook = "import sys; sys.path.append('src')"
+ignore = [
+    "bitmessagecurses",
+    "bitmessagekivy",
+    "bitmessageqt",
+    "messagetypes",
+    "mockbm",
+    "network",
+    "plugins",
+    "bitmessagecli.py",
+]
+
+[tool.pylint."messages control"]
+disable = [
+    "invalid-name", "consider-using-f-string", "fixme",
+    "raise-missing-from", "relative-import", "super-with-arguments",
+    "unnecessary-pass", "unknown-option-value", "unspecified-encoding",
+    "useless-object-inheritance", "useless-option-value",
+    "bad-option-value", "missing-docstring", "import-error",
+    "wrong-import-order", "inconsistent-return-statements",
+    "super-init-not-called", "bad-continuation", "no-member",
+    "ungrouped-imports", "wrong-import-position", "len-as-condition",
+    "redefined-argument-from-local", "too-few-public-methods",
+    "attribute-defined-outside-init", "duplicate-code",
+    "too-many-statements", "too-many-locals",
+    "too-many-instance-attributes", "unneeded-not", "no-else-return",
+    "access-member-before-definition", "too-many-public-methods",
+]
+
+[tool.pylint.design]
+max-args = 8
+max-positional-arguments = 8
+max-attributes = 8
