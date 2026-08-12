@@ -52,6 +52,10 @@ class addressGenerator(StoppableThread):
             ))
             return False
 
+        # The API base64-decodes the label to bytes; config values must be
+        # str (BMConfigParser rejects bytes). Store it as UTF-8 text.
+        if isinstance(label, (bytes, bytearray)):
+            label = bytes(label).decode('utf-8', 'replace')
         self.logger.debug('label: %s', label)
         signingKeyWIF = highlevelcrypto.encodeWalletImportFormat(signing_key)
         encryptionKeyWIF = highlevelcrypto.encodeWalletImportFormat(
@@ -151,6 +155,11 @@ class addressGenerator(StoppableThread):
                         ' one version %s address which it cannot do.\n',
                         addressVersionNumber)
                     continue
+                # The API passes these as str (config.get); coerce so the
+                # max() below does not compare str to int (a py3 TypeError
+                # that py2 tolerated).
+                nonceTrialsPerByte = int(nonceTrialsPerByte)
+                payloadLengthExtraBytes = int(payloadLengthExtraBytes)
                 if nonceTrialsPerByte == 0:
                     nonceTrialsPerByte = config.getint(
                         'bitmessagesettings', 'defaultnoncetrialsperbyte')
