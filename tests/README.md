@@ -56,13 +56,16 @@ pytest tests/ --cov=src             # with coverage
 ## Baseline (Python 3.14.6, OpenSSL 3.5.7, 2026-08)
 
 ```
-187 passed, 2 xfailed        # after Phase 1 (crypto/PoW correctness) landed
+257 passed, 2 xfailed        # after Phase 2 (wire/TLS/codec sweep) landed
 ```
 
-The Phase 0 baseline was `111 passed, 2 xfailed`; Phase 1 added the PoW
-consensus golden vectors, the crypto known-answer suites and the
-failure-mode hardening guards (see
-`docs/modernization/phase-1-report.md`).
+The Phase 1 baseline was `187 passed, 2 xfailed` and Phase 0 was
+`111 passed, 2 xfailed`. Phase 1 added the PoW consensus golden vectors,
+the crypto known-answer suites and the failure-mode hardening guards;
+Phase 2 added the wire/codec golden vectors, the network wire-path
+guards, the TLS 1.2 loopback handshake test, the SOCKS/UPnP/knownnodes
+tests and a deterministic message send→receive round-trip (see
+`docs/modernization/phase-1-report.md` and `phase-2-report.md`).
 
 Pre-Phase-0 baseline was `80 passed, 21 xfailed`; the Phase 0 boot fixes
 (`SafeConfigParser` → `ConfigParser`, `distutils` removal, the Py3 exit gate,

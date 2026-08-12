@@ -44,15 +44,18 @@ Python-3-only first, in weeks.
 | [07 — Security Analysis](07-security-analysis.md) | Bandit/Semgrep/pip-audit results + source review, ranked findings, tool setup |
 | [Phase 0 Report](phase-0-report.md) | **Executed 2026-08-12**: boot fixes landed + 7 additional bugs found by the verification workflow; daemon boots and shuts down cleanly on 3.14 |
 | [Phase 1 Report](phase-1-report.md) | **Executed 2026-08-12**: PoW targets restored to exact py2 integer math (golden vectors first), EVP_MD_CTX leak fixed, pyelliptic moved off deprecated/GF2m coordinate bindings, crypto failure modes hardened |
+| [Phase 2 Report](phase-2-report.md) | **Executed 2026-08-12**: the wire/TLS/codec bytes sweep (golden vectors first) — byte-literal commands, inventory-hash typing, the TLS purpose swap, SOCKS/UPnP/knownnodes fixes; two real nodes handshake over TLS 1.2; message send→receive proven by a deterministic round-trip |
 
 ## Companion deliverables (outside this directory)
 
 - **Regression test suite:** [`tests/`](../../tests/) — a two-tier characterization
   harness (see [`tests/README.md`](../../tests/README.md)). Baseline on 3.14.6
-  after Phase 1: **187 passed, 2 xfailed** (Phase 0: 111/2; pre-Phase-0: 80/21;
-  every xfail is a documented stdlib-removal breakage that flips to XPASS as
-  the port fixes it). Phase 1 added the consensus golden-vector and crypto
-  KAT suites.
+  after Phase 2: **257 passed, 2 xfailed** (Phase 1: 187/2; Phase 0: 111/2;
+  pre-Phase-0: 80/21; every xfail is a documented stdlib-removal breakage
+  that flips to XPASS as the port fixes it). Phase 1 added the consensus
+  golden-vector and crypto KAT suites; Phase 2 added the wire/codec golden
+  vectors, the network wire path guards, the TLS handshake test, and the
+  deterministic message round-trip.
 
 ## How this was produced
 
