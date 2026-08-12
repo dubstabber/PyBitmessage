@@ -56,8 +56,11 @@ without installing the package (any env with the dev deps will do).
 ## Baseline (Python 3.14.6, OpenSSL 3.5.7, 2026-08)
 
 ```
-273 passed, 1 xfailed        # after Phase 3 (dependencies & uv) landed
+290 passed, 1 xfailed        # after Phase 3 (dependencies & uv) landed
 ```
+
+One test is marked `slow` (it starts a real daemon to prove foreground
+shutdown handles SIGTERM); deselect it with `-m 'not slow'`.
 
 The Phase 2 baseline was `257 passed, 2 xfailed`, Phase 1 was
 `187 passed, 2 xfailed` and Phase 0 was `111 passed, 2 xfailed`.
@@ -67,7 +70,9 @@ wire/codec golden vectors, the network wire-path guards, the TLS 1.2
 loopback handshake test, the SOCKS/UPnP/knownnodes tests and a
 deterministic message send→receive round-trip; Phase 3 added the plugin
 loader characterization (importlib.metadata port), the OS thread-naming
-tests (python_prctl drop) and retired the vendored-umsgpack xfail by
+tests (python_prctl drop), the packaging/checkdeps guards, the API
+response-marshalling tests (the `jsonrpclib-pelix` str/bytes break) and
+the foreground-shutdown test, and retired the vendored-umsgpack xfail by
 deleting the fallback and making msgpack a hard dependency (see
 `docs/modernization/phase-{1,2,3}-report.md`).
 

@@ -29,6 +29,13 @@ The good news is real: all 195 genuine source files byte-compile cleanly under P
 
 ### Upgrade roadmap
 
+> **Status (2026-08-12): Phases 0–3 are executed and committed** — see the
+> [Phase 0](phase-0-report.md), [Phase 1](phase-1-report.md),
+> [Phase 2](phase-2-report.md) and [Phase 3](phase-3-report.md) reports for what
+> actually landed (including the bugs each phase's review workflow found). The
+> phase descriptions below are the original plan, kept as written for
+> comparison. **Phase 4 is next.**
+
 The current session modifies no app logic; this is the plan for subsequent sessions. Each phase should land as one reviewable batch with its own regression gate.
 
 **Phase 0 — import & boot on 3.14 (1–2 days).** Fix `bmconfigparser.py:18` → `configparser.ConfigParser` (leave the confirmed-safe `read_file` guard alone); delete the PY3 exit gate (depends.py:445-449); replace `StrictVersion` with a tuple compare (helper_startup.py:13,287-290); `isAlive` → `is_alive` (shutdown.py:26, class_smtpServer.py:200); lazy-import/config-gate `class_smtpServer` so its stdlib `asyncore`/`smtpd` imports can't block boot; fix `storage/storage.py:7-10` import order and `storage/sqlite.py:64` `list(keys())` (default backend, breaks 5 min after boot otherwise). Exit criteria: full-module import sweep passes; `bitmessagemain.py -d -t` boots and shuts down cleanly. Files: bmconfigparser.py, depends.py, helper_startup.py, shutdown.py, class_smtpServer.py, storage/*.
