@@ -15,7 +15,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 
 import pytest
 
@@ -52,8 +51,8 @@ print(json.dumps({{
 """
 
 
-def test_v8_migration_preserves_scaled_difficulty_caps():
-    home = tempfile.mkdtemp(prefix="bm-migration-test-")
+def test_v8_migration_preserves_scaled_difficulty_caps(tmp_path):
+    home = str(tmp_path)  # pytest cleans this up automatically
     with open(os.path.join(home, "keys.dat"), "w") as f:
         f.write(LEGACY_KEYS_DAT)
 
