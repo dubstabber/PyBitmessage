@@ -5,9 +5,9 @@ Storing inventory items
 from abc import abstractmethod
 from collections import namedtuple
 try:
-    from collections import MutableMapping  # pylint: disable=deprecated-class
-except ImportError:
     from collections.abc import MutableMapping
+except ImportError:  # Python 2
+    from collections import MutableMapping  # pylint: disable=deprecated-class
 
 
 InventoryItem = namedtuple('InventoryItem', 'type stream payload expires tag')

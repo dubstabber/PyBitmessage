@@ -61,7 +61,7 @@ class SqliteInventory(InventoryStorage):
 
     def __iter__(self):
         with self.lock:
-            hashes = self._inventory.keys()[:]
+            hashes = list(self._inventory.keys())
             hashes += (x for x, in sqlQuery('SELECT hash FROM inventory'))
             return hashes.__iter__()
 
