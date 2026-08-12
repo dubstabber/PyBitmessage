@@ -60,14 +60,23 @@ class addressGenerator(StoppableThread):
         signingKeyWIF = highlevelcrypto.encodeWalletImportFormat(signing_key)
         encryptionKeyWIF = highlevelcrypto.encodeWalletImportFormat(
             encryption_key)
-        config.set(address, 'label', label)
-        config.set(address, 'enabled', 'true')
-        config.set(address, 'decoy', 'false')
-        config.set(address, 'privsigningkey', signingKeyWIF.decode())
-        config.set(address, 'privencryptionkey', encryptionKeyWIF.decode())
-        config.set(address, 'noncetrialsperbyte', str(nonceTrialsPerByte))
-        config.set(
-            address, 'payloadlengthextrabytes', str(payloadLengthExtraBytes))
+        try:
+            config.set(address, 'label', label)
+            config.set(address, 'enabled', 'true')
+            config.set(address, 'decoy', 'false')
+            config.set(address, 'privsigningkey', signingKeyWIF.decode())
+            config.set(address, 'privencryptionkey', encryptionKeyWIF.decode())
+            config.set(address, 'noncetrialsperbyte', str(nonceTrialsPerByte))
+            config.set(
+                address, 'payloadlengthextrabytes',
+                str(payloadLengthExtraBytes))
+        except Exception:
+            # Never leave a half-written [BM-...] section behind: one
+            # without keys makes listAddresses fail and, once saved,
+            # stops the next start (reloadMyAddressHashes reads
+            # 'enabled' from every BM- section).
+            config.remove_section(address)
+            raise
         config.save()
 
         queues.UISignalQueue.put((

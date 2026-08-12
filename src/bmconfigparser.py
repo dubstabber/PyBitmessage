@@ -30,12 +30,26 @@ class BMConfigParser(SafeConfigParser):
     _temp = {}
 
     def __init__(self, defaults=None, **kwargs):
-        # Restore Python 2 SafeConfigParser parse tolerance, which a
-        # keys.dat written or hand-edited under Python 2 may rely on:
-        # merge duplicate sections/options instead of raising
-        # (strict=False) and strip " ; inline comments" from values.
+        # keys.dat is a *data store*, not a config file a human writes
+        # macros in: the values are labels, passphrases and keys, so the
+        # parser has to be lossless.
+        #
+        # interpolation=None: with the default BasicInterpolation, set()
+        # raises ValueError on any bare '%' ("50% off"). save_address()
+        # had already created the [BM-...] section by then, so the
+        # address ended up in the config with no options at all -- which
+        # broke every later listAddresses and, once saved, stopped the
+        # daemon from starting again.
+        #
+        # No inline_comment_prefixes: a label like "a ; b" was written
+        # whole by save() and then silently truncated to "a" on the next
+        # read.
+        #
+        # strict=False stays: it merges duplicate sections/options
+        # instead of raising, which a keys.dat written or hand-edited
+        # under Python 2 may rely on.
         kwargs.setdefault('strict', False)
-        kwargs.setdefault('inline_comment_prefixes', (';',))
+        kwargs.setdefault('interpolation', None)
         SafeConfigParser.__init__(self, defaults, **kwargs)
 
     def set(self, section, option, value=None):

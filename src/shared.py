@@ -15,8 +15,6 @@ import subprocess  # nosec B404
 import sys
 from binascii import hexlify
 
-from six.moves.reprlib import repr  # pylint: disable=redefined-builtin,import-error
-
 # Project imports.
 import highlevelcrypto
 import state
@@ -86,7 +84,11 @@ def reloadMyAddressHashes():
         state.appdata, 'keys.dat'))
     hasEnabledKeys = False
     for addressInKeysFile in config.addresses():
-        if not config.getboolean(addressInKeysFile, 'enabled'):
+        # safeGetBoolean, not getboolean: a section with a missing or
+        # unparseable 'enabled' used to raise here, and this runs during
+        # objectProcessor construction at startup -- one damaged section
+        # stopped the whole daemon from starting.
+        if not config.safeGetBoolean(addressInKeysFile, 'enabled'):
             continue
 
         hasEnabledKeys = True
@@ -162,8 +164,12 @@ def fixPotentiallyInvalidUTF8Data(text):
     try:
         return text.decode('utf-8')
     except UnicodeDecodeError:
+        # repr() of bytes carries the b'...' wrapper and \x escapes into
+        # whatever the user is shown; decode with replacement instead so
+        # the readable part of their data survives.
         return 'Part of the message is corrupt. The message cannot be' \
-            ' displayed the normal way.\n\n' + repr(text)
+            ' displayed the normal way.\n\n' \
+            + text.decode('utf-8', 'replace')
 
 
 def checkSensitiveFilePermissions(filename):

@@ -58,23 +58,46 @@ def test_duplicate_section_merges(parser, tmp_path):
     assert parser.get("BM-test", "enabled") == "true"
 
 
-def test_inline_semicolon_comment_stripped(parser, tmp_path):
-    """A hand-annotated ``port = 8444 ; note`` must still parse as 8444."""
+def test_semicolons_are_kept_in_values(parser, tmp_path):
+    """keys.dat is a data store: values must survive a round trip.
+
+    Phase 0 enabled ``inline_comment_prefixes=(';',)`` to imitate py2's
+    parse tolerance, but the file is machine-written and its values are
+    labels, passphrases and keys. ``save()`` writes ``label = a ; b``
+    whole and the next read silently truncated it to ``a`` — and for a
+    chan passphrase that truncation changes the derived address, i.e.
+    the user loses the chan. A hand-annotated ``port = 8444 ; note`` now
+    fails loudly instead, which is the better trade.
+    """
     keys = write_keys(
         tmp_path,
-        "[bitmessagesettings]\nport = 8444 ; tor port\n")
+        "[BM-test]\nlabel = a ; b\n")
     parser.read(keys)
-    assert parser.get("bitmessagesettings", "port") == "8444"
-    assert parser.getint("bitmessagesettings", "port") == 8444
+    assert parser.get("BM-test", "label") == "a ; b"
 
 
 def test_semicolon_without_whitespace_is_kept(parser, tmp_path):
-    """Only whitespace-preceded ';' starts a comment (py2 semantics)."""
     keys = write_keys(
         tmp_path,
         "[BM-test]\nlabel = a;b\n")
     parser.read(keys)
     assert parser.get("BM-test", "label") == "a;b"
+
+
+def test_percent_in_values_is_not_interpolated(parser, tmp_path):
+    """A bare '%' must be storable: it used to brick the node.
+
+    With the default BasicInterpolation, ``set()`` raised ValueError on
+    "50% off" *after* save_address had already created the [BM-...]
+    section, leaving an option-less section that broke listAddresses and
+    then stopped the daemon from starting at all.
+    """
+    parser.add_section("BM-test")
+    parser.set("BM-test", "label", "50% off")
+    assert parser.get("BM-test", "label") == "50% off"
+    keys = write_keys(tmp_path, "[BM-test]\nlabel = 50% off\n")
+    parser.read(keys)
+    assert parser.get("BM-test", "label") == "50% off"
 
 
 def test_utf8_label_roundtrip(parser, tmp_path):

@@ -526,6 +526,20 @@ class BMXMLRPCRequestHandler(xmlrpc_server.SimpleXMLRPCRequestHandler):
 class BMRPCDispatcher(object):
     """This class is used to dispatch API commands"""
 
+    def _decode_text(self, text):
+        """Decode a base64 field that is documented to carry text.
+
+        Labels used to be stored as the raw ``bytes`` of the base64
+        payload, which made every ``label = ?`` filter miss (a TEXT
+        parameter never equals a BLOB value) and left Python bytes
+        reprs in what clients and the GUI display.
+        """
+        decoded = self._decode(text, "base64")
+        try:
+            return decoded.decode('utf-8')
+        except UnicodeDecodeError:
+            raise APIError(17, 'Label is not valid UTF-8 data.')
+
     # pylint: disable=inconsistent-return-statements
     @staticmethod
     def _decode(text, decode_type):
@@ -623,15 +637,17 @@ class BMRPCDispatcher(object):
         return {'addresses': data}
 
     def _blackwhitelist_add(self, address, label, kind='black'):
-        label = self._decode(label, "base64")
+        label = self._decode_text(label)
         address = addBMIfNotPresent(address)
         self._verifyAddress(address)
         queryreturn = sqlQuery(
             "SELECT address FROM %slist WHERE address=?" % kind, address)
         if queryreturn != []:
+            # the label binding was missing, so re-adding an existing
+            # entry raised in the sql thread and took the daemon down
             sqlExecute(
                 "UPDATE %slist SET label=?, enabled=1 WHERE address=?" % kind,
-                address)
+                label, address)
         else:
             sqlExecute(
                 "INSERT INTO %slist VALUES (?,?,1)" % kind, label, address)
@@ -698,7 +714,7 @@ class BMRPCDispatcher(object):
     @command('addAddressBookEntry', 'legacy:addAddressbook')
     def HandleAddAddressBookEntry(self, address, label):
         """Add an entry to address book. label must be base64 encoded."""
-        label = self._decode(label, "base64")
+        label = self._decode_text(label)
         address = addBMIfNotPresent(address)
         self._verifyAddress(address)
         # TODO: add unique together constraint in the table
@@ -739,7 +755,12 @@ class BMRPCDispatcher(object):
             raise APIError(
                 28, 'Invalid kind, should be one of %s'
                 % (blackwhitelist_kinds,))
-        return self.config.set('bitmessagesettings', 'blackwhitelist', kind)
+        self.config.set('bitmessagesettings', 'blackwhitelist', kind)
+        # without the save this was only ever an in-memory switch, lost
+        # on restart; and returning set()'s None gave clients 'null'
+        # (legacy) or a marshalling error (xml)
+        self.config.save()
+        return 'success'
 
     @command('listBlacklistEntries')
     def HandleListBlacklistEntries(self):
@@ -1036,7 +1057,15 @@ class BMRPCDispatcher(object):
         """Enable or disable the address depending on the *enable* value"""
         self._verifyAddress(address)
         address = addBMIfNotPresent(address)
-        config.set(address, 'enabled', str(enable))
+        if not isinstance(enable, bool):
+            # anything else used to be written verbatim, so
+            # enableAddress(addr, 2) put "enabled = 2" in keys.dat and
+            # the next start died reading it back
+            raise APIError(28, 'enable must be a boolean')
+        if not config.has_section(address):
+            raise APIError(13, 'Could not find this address in your keys.dat.')
+        # lowercase, like every other writer of this file
+        config.set(address, 'enabled', 'true' if enable else 'false')
         self.config.save()
         shared.reloadMyAddressHashes()
         return "success"
@@ -1274,6 +1303,10 @@ class BMRPCDispatcher(object):
             TTL = 28 * 24 * 60 * 60
         toAddress = addBMIfNotPresent(toAddress)
         fromAddress = addBMIfNotPresent(fromAddress)
+        # the recipient was never validated, so a typo'd address reached
+        # helper_sent.insert() and surfaced as 'a bytes-like object is
+        # required, not NoneType' instead of the documented decode error
+        self._verifyAddress(toAddress)
         self._verifyAddress(fromAddress)
         try:
             fromAddressEnabled = self.config.getboolean(fromAddress, 'enabled')
