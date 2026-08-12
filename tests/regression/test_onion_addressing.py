@@ -110,3 +110,45 @@ def test_assemble_addr_message_with_ipv4_is_well_formed():
     # header(24) + varint count(1) + 8 time + 4 stream + 8 services
     # + 16 host + 2 port
     assert len(payload) == 24 + 1 + 8 + 4 + 8 + 16 + 2
+
+
+# --------------------------------------------------------------------------- #
+# Hostile input (onionpeer objects carry a variable-length host field)         #
+# --------------------------------------------------------------------------- #
+def test_short_ipv4_mapped_host_is_rejected_not_raised():
+    """objectProcessor.processonion hands over an arbitrary-length slice.
+
+    Twelve bytes of IPv4-mapped prefix and nothing after used to reach
+    ``inet_ntop`` and raise ValueError, which surfaced as 'Critical error
+    within objectProcessorThread' for anyone who cared to send it.
+    """
+    assert protocol.checkIPAddress(
+        b'\x00' * 10 + b'\xff\xff') is False
+
+
+@pytest.mark.parametrize('body_len', [0, 1, 9, 11, 16, 34, 36, 64])
+def test_onion_hosts_of_the_wrong_width_are_rejected(body_len):
+    """Only v2 (10 bytes) and v3 (35 bytes) service ids are addresses.
+
+    Every other length base32-encodes to a '='-padded string that is not
+    a hostname; those were being stored in knownnodes as junk peers.
+    """
+    host = ONION_PREFIX + b'\x11' * body_len
+    result = protocol.checkIPAddress(host)
+    assert result is False, 'accepted %r' % (result,)
+
+
+@pytest.mark.parametrize('body_len', [10, 35])
+def test_onion_hosts_of_valid_width_are_accepted(body_len):
+    host = ONION_PREFIX + b'\x11' * body_len
+    result = protocol.checkIPAddress(host)
+    assert isinstance(result, str) and result.endswith('.onion')
+    assert '=' not in result
+
+
+def test_no_padded_onion_names_survive_any_length():
+    """Property check across the whole plausible range"""
+    for body_len in range(0, 64):
+        result = protocol.checkIPAddress(ONION_PREFIX + b'\x11' * body_len)
+        if result:
+            assert '=' not in result

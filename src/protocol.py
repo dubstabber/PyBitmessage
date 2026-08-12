@@ -178,12 +178,23 @@ def checkIPAddress(host, private=False):
     otherwise returns False
     """
     if host[0:12] == b'\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xFF\xFF':
-        hostStandardFormat = socket.inet_ntop(socket.AF_INET, host[12:])
+        try:
+            hostStandardFormat = socket.inet_ntop(socket.AF_INET, host[12:])
+        except ValueError:
+            # not 4 bytes of address after the prefix. Reachable from the
+            # network: onionpeer objects carry a variable-length host.
+            return False
         return checkIPv4Address(host[12:], hostStandardFormat, private)
     elif host[0:6] == b'\xfd\x87\xd8\x7e\xeb\x43':
         # Onion, based on BMD/bitcoind. b32encode returns bytes on py3;
         # decode before concatenating the '.onion' str (a network-
         # triggerable TypeError that wedged the connection otherwise).
+        # Only the two real service-id widths are accepted: 10 bytes for
+        # a v2 address, 35 for v3. Any other length base32-encodes to a
+        # '='-padded string that is not a hostname at all, and those were
+        # being stored in knownnodes as unreachable junk.
+        if len(host) not in (16, 41):
+            return False
         hostStandardFormat = \
             base64.b32encode(host[6:]).decode('ascii').lower() + ".onion"
         if private:
