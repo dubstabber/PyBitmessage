@@ -15,17 +15,28 @@ try:
 except ImportError:
     from pybitmessage import state
 
-SafeConfigParser = configparser.SafeConfigParser
+# configparser.SafeConfigParser was removed in Python 3.12;
+# configparser.ConfigParser has been an alias for it since Python 3.2.
+SafeConfigParser = configparser.ConfigParser
 config_ready = Event()
 
 
 class BMConfigParser(SafeConfigParser):
     """
-    Singleton class inherited from :class:`configparser.SafeConfigParser`
+    Singleton class inherited from :class:`configparser.ConfigParser`
     with additional methods specific to bitmessage config.
     """
     # pylint: disable=too-many-ancestors
     _temp = {}
+
+    def __init__(self, defaults=None, **kwargs):
+        # Restore Python 2 SafeConfigParser parse tolerance, which a
+        # keys.dat written or hand-edited under Python 2 may rely on:
+        # merge duplicate sections/options instead of raising
+        # (strict=False) and strip " ; inline comments" from values.
+        kwargs.setdefault('strict', False)
+        kwargs.setdefault('inline_comment_prefixes', (';',))
+        SafeConfigParser.__init__(self, defaults, **kwargs)
 
     def set(self, section, option, value=None):
         if self._optcre is self.OPTCRE or value:
@@ -103,12 +114,22 @@ class BMConfigParser(SafeConfigParser):
         for x in sections:
             self.remove_section(x)
 
-    def read(self, filenames=None):
+    def read(self, filenames=None, encoding='utf-8'):
+        # pylint: disable=arguments-differ
         self._reset()
-        SafeConfigParser.read(
-            self, os.path.join(os.path.dirname(__file__), 'default.ini'))
-        if filenames:
-            SafeConfigParser.read(self, filenames)
+        try:
+            SafeConfigParser.read(
+                self, os.path.join(os.path.dirname(__file__), 'default.ini'),
+                encoding=encoding)
+            if filenames:
+                SafeConfigParser.read(self, filenames, encoding=encoding)
+        except UnicodeDecodeError:
+            if encoding == 'latin-1':
+                raise
+            # a keys.dat written by Python 2 may contain arbitrary
+            # non-UTF-8 bytes in address labels; latin-1 accepts any
+            # byte sequence, matching Python 2's byte-transparent parsing
+            self.read(filenames, encoding='latin-1')
 
     def addresses(self, sort=False):
         """Return a list of local bitmessage addresses (from section labels)"""
@@ -133,7 +154,7 @@ class BMConfigParser(SafeConfigParser):
             # didn't exist before.
             fileNameExisted = False
 
-        with open(fileName, 'w') as configfile:
+        with open(fileName, 'w', encoding='utf-8') as configfile:
             self.write(configfile)
         # delete the backup
         if fileNameExisted:

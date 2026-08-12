@@ -1,7 +1,7 @@
 """
 This module setting file is for settings
 """
-import ConfigParser
+import configparser as ConfigParser
 import os
 import sys
 import tempfile
@@ -29,7 +29,7 @@ from tr import _translate
 def getSOCKSProxyType(config):
     """Get user socksproxytype setting from *config*"""
     try:
-        result = ConfigParser.SafeConfigParser.get(
+        result = ConfigParser.ConfigParser.get(
             config, 'bitmessagesettings', 'socksproxytype')
     except (ConfigParser.NoSectionError, ConfigParser.NoOptionError):
         return None
