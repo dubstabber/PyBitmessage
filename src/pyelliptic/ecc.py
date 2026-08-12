@@ -160,6 +160,7 @@ class ECC(object):
         return curve, privkey, i
 
     def _generate(self):
+        key = pub_key_x = pub_key_y = None
         try:
             pub_key_x = OpenSSL.BN_new()
             pub_key_y = OpenSSL.BN_new()
@@ -195,9 +196,15 @@ class ECC(object):
             return privkey, pubkeyx, pubkeyy
 
         finally:
-            OpenSSL.EC_KEY_free(key)
-            OpenSSL.BN_free(pub_key_x)
-            OpenSSL.BN_free(pub_key_y)
+            # Guarded frees: an early OpenSSL failure leaves later handles
+            # unassigned, and an unconditional free here would replace the
+            # real error with a NameError.
+            if key is not None:
+                OpenSSL.EC_KEY_free(key)
+            if pub_key_x is not None:
+                OpenSSL.BN_free(pub_key_x)
+            if pub_key_y is not None:
+                OpenSSL.BN_free(pub_key_y)
 
     def get_ecdh_key(self, pubkey):
         """
@@ -211,6 +218,8 @@ class ECC(object):
 
     def raw_get_ecdh_key(self, pubkey_x, pubkey_y):
         """ECDH key as binary data"""
+        other_key = other_pub_key_x = other_pub_key_y = None
+        other_pub_key = own_key = own_priv_key = None
         try:
             ecdh_keybuffer = OpenSSL.malloc(0, 32)
 
@@ -258,12 +267,19 @@ class ECC(object):
             return ecdh_keybuffer.raw
 
         finally:
-            OpenSSL.EC_KEY_free(other_key)
-            OpenSSL.BN_free(other_pub_key_x)
-            OpenSSL.BN_free(other_pub_key_y)
-            OpenSSL.EC_POINT_free(other_pub_key)
-            OpenSSL.EC_KEY_free(own_key)
-            OpenSSL.BN_free(own_priv_key)
+            # Guarded frees; see _generate.
+            if other_key is not None:
+                OpenSSL.EC_KEY_free(other_key)
+            if other_pub_key_x is not None:
+                OpenSSL.BN_free(other_pub_key_x)
+            if other_pub_key_y is not None:
+                OpenSSL.BN_free(other_pub_key_y)
+            if other_pub_key is not None:
+                OpenSSL.EC_POINT_free(other_pub_key)
+            if own_key is not None:
+                OpenSSL.EC_KEY_free(own_key)
+            if own_priv_key is not None:
+                OpenSSL.BN_free(own_priv_key)
 
     def check_key(self, privkey, pubkey):
         """
@@ -286,6 +302,7 @@ class ECC(object):
             curve = self.curve
         elif isinstance(curve, str):
             curve = OpenSSL.get_curve(curve)
+        key = priv_key = pub_key_x = pub_key_y = pub_key = None
         try:
             key = OpenSSL.EC_KEY_new_by_curve_name(curve)
             if key == 0:
@@ -316,17 +333,23 @@ class ECC(object):
             return 0
 
         finally:
-            OpenSSL.EC_KEY_free(key)
-            OpenSSL.BN_free(pub_key_x)
-            OpenSSL.BN_free(pub_key_y)
-            OpenSSL.EC_POINT_free(pub_key)
-            if privkey is not None:
+            # Guarded frees; see _generate.
+            if key is not None:
+                OpenSSL.EC_KEY_free(key)
+            if pub_key_x is not None:
+                OpenSSL.BN_free(pub_key_x)
+            if pub_key_y is not None:
+                OpenSSL.BN_free(pub_key_y)
+            if pub_key is not None:
+                OpenSSL.EC_POINT_free(pub_key)
+            if priv_key is not None:
                 OpenSSL.BN_free(priv_key)
 
     def sign(self, inputb, digest_alg=OpenSSL.digest_ecdsa_sha1):
         """
         Sign the input with ECDSA method and returns the signature
         """
+        key = priv_key = pub_key_x = pub_key_y = pub_key = md_ctx = None
         try:
             size = len(inputb)
             buff = OpenSSL.malloc(inputb, size)
@@ -387,21 +410,30 @@ class ECC(object):
             return sig.raw[:siglen.contents.value]
 
         finally:
-            OpenSSL.EC_KEY_free(key)
-            OpenSSL.BN_free(pub_key_x)
-            OpenSSL.BN_free(pub_key_y)
-            OpenSSL.BN_free(priv_key)
-            OpenSSL.EC_POINT_free(pub_key)
-            if OpenSSL._hexversion > 0x10100000 and not OpenSSL._libreSSL:
-                OpenSSL.EVP_MD_CTX_free(md_ctx)
-            else:
-                OpenSSL.EVP_MD_CTX_destroy(md_ctx)
+            # Guarded frees; see _generate.
+            if key is not None:
+                OpenSSL.EC_KEY_free(key)
+            if pub_key_x is not None:
+                OpenSSL.BN_free(pub_key_x)
+            if pub_key_y is not None:
+                OpenSSL.BN_free(pub_key_y)
+            if priv_key is not None:
+                OpenSSL.BN_free(priv_key)
+            if pub_key is not None:
+                OpenSSL.EC_POINT_free(pub_key)
+            if md_ctx is not None:
+                if OpenSSL._hexversion > 0x10100000 \
+                        and not OpenSSL._libreSSL:
+                    OpenSSL.EVP_MD_CTX_free(md_ctx)
+                else:
+                    OpenSSL.EVP_MD_CTX_destroy(md_ctx)
 
     def verify(self, sig, inputb, digest_alg=OpenSSL.digest_ecdsa_sha1):
         """
         Verify the signature with the input and the local public key.
         Returns a boolean.
         """
+        key = pub_key_x = pub_key_y = pub_key = md_ctx = None
         try:
             bsig = OpenSSL.malloc(sig, len(sig))
             binputb = OpenSSL.malloc(inputb, len(inputb))
@@ -456,14 +488,21 @@ class ECC(object):
             return True
 
         finally:
-            OpenSSL.EC_KEY_free(key)
-            OpenSSL.BN_free(pub_key_x)
-            OpenSSL.BN_free(pub_key_y)
-            OpenSSL.EC_POINT_free(pub_key)
-            if OpenSSL._hexversion > 0x10100000 and not OpenSSL._libreSSL:
-                OpenSSL.EVP_MD_CTX_free(md_ctx)
-            else:
-                OpenSSL.EVP_MD_CTX_destroy(md_ctx)
+            # Guarded frees; see _generate.
+            if key is not None:
+                OpenSSL.EC_KEY_free(key)
+            if pub_key_x is not None:
+                OpenSSL.BN_free(pub_key_x)
+            if pub_key_y is not None:
+                OpenSSL.BN_free(pub_key_y)
+            if pub_key is not None:
+                OpenSSL.EC_POINT_free(pub_key)
+            if md_ctx is not None:
+                if OpenSSL._hexversion > 0x10100000 \
+                        and not OpenSSL._libreSSL:
+                    OpenSSL.EVP_MD_CTX_free(md_ctx)
+                else:
+                    OpenSSL.EVP_MD_CTX_destroy(md_ctx)
 
     @staticmethod
     def encrypt(data, pubkey, ephemcurve=None, ciphername='aes-256-cbc'):
