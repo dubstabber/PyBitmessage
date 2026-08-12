@@ -188,14 +188,18 @@ def updateConfig():
         config.set(
             'bitmessagesettings', 'defaultpayloadlengthextrabytes',
             str(defaults.networkDefaultPayloadLengthExtraBytes))
+        # Integer floor division (py2 semantics): true division stored
+        # values like '3125.0' that getint() cannot parse, so the sanity
+        # check below silently replaced the user's max-difficulty caps
+        # with the effectively-unlimited ridiculousDifficulty values.
         previousTotalDifficulty = int(
             config.getint(
                 'bitmessagesettings', 'maxacceptablenoncetrialsperbyte')
-        ) / 320
+        ) // 320
         previousSmallMessageDifficulty = int(
             config.getint(
                 'bitmessagesettings', 'maxacceptablepayloadlengthextrabytes')
-        ) / 14000
+        ) // 14000
         config.set(
             'bitmessagesettings', 'maxacceptablenoncetrialsperbyte',
             str(previousTotalDifficulty * 1000))
