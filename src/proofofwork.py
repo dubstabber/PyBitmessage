@@ -315,12 +315,16 @@ def run(target, initialHash):
 
 def getTarget(payloadLength, ttl, nonceTrialsPerByte, payloadLengthExtraBytes):
     """Get PoW target for given length, ttl and difficulty params"""
-    return 2 ** 64 / (
+    # Integer floor division, matching the Python 2 semantics of this
+    # formula exactly: the network's PoW acceptance boundary is defined
+    # by the floored integer target, and a float here both drifts from
+    # that boundary and loses precision past 53 bits.
+    return 2 ** 64 // (
         nonceTrialsPerByte * (
             payloadLength + 8 + payloadLengthExtraBytes + ((
                 ttl * (
                     payloadLength + 8 + payloadLengthExtraBytes
-                )) / (2 ** 16))
+                )) // (2 ** 16))
         ))
 
 

@@ -16,10 +16,11 @@ This file:
 * imports the real ``proofofwork`` module and checks it against the reference
   (unblocked by the Phase-0 ``bmconfigparser`` fix; a failure is a regression).
 
-It also pins a genuine Python 2->3 hazard: ``getTarget`` uses ``/``, which was
-floor division in Py2 and is true (float) division in Py3, subtly changing the
-target. A ported implementation must decide this deliberately; the reference
-value below documents the Py3 result.
+It also pins a genuine Python 2->3 hazard that Phase 1 fixed: ``getTarget``
+used ``/``, which was floor division in Py2 but true (float) division in Py3,
+subtly changing the target.  The module now uses ``//`` to reproduce the Py2
+integer targets exactly; see ``test_pow_golden_vectors`` for the full
+cross-checked vector table.
 """
 from struct import pack, unpack
 
@@ -35,12 +36,12 @@ def _trial_value(nonce, initial_hash):
 
 
 def _get_target(payload_len, ttl, trials_per_byte, extra_bytes):
-    """Re-implementation of ``proofofwork.getTarget`` (Python 3 semantics)."""
-    return 2 ** 64 / (
+    """Re-implementation of ``proofofwork.getTarget`` (Python 2 semantics)."""
+    return 2 ** 64 // (
         trials_per_byte
         * (
             payload_len + 8 + extra_bytes
-            + (ttl * (payload_len + 8 + extra_bytes)) / (2 ** 16)
+            + (ttl * (payload_len + 8 + extra_bytes)) // (2 ** 16)
         )
     )
 
@@ -81,18 +82,14 @@ def test_target_shrinks_with_payload_length():
     assert large < small
 
 
-def test_get_target_python2_vs_python3_division_hazard():
+def test_get_target_uses_python2_floor_semantics():
     """
-    Document a real Python 2 -> 3 semantic change in the target formula.
+    Pin the Python 2 -> 3 semantic fix in the target formula.
 
-    ``getTarget`` computes ``... + (ttl * (...)) / (2 ** 16)``. Under Python 2
-    this inner term was *floor* division (both operands int); under Python 3 it
-    is *true* (float) division. With operands chosen so the exact quotient is an
-    integer, both agree -- but with a remainder they diverge, changing the
-    accepted target and thus what PoW peers consider valid.
-
-    A port must choose the intended semantics deliberately. This test pins the
-    Python-3 value and demonstrates the divergence.
+    ``getTarget`` computes ``... + (ttl * (...)) // (2 ** 16)``. Under Python 2
+    the original ``/`` was *floor* division (both operands int); Python 3 true
+    division would return a drifted float, changing the accepted target and
+    thus what PoW peers consider valid. Phase 1 restored the floor.
     """
     # Operands where the inner division has a remainder (ttl not a multiple of
     # 2**16 relative to the length term).
@@ -103,15 +100,10 @@ def test_get_target_python2_vs_python3_division_hazard():
     py2_inner = (ttl * length_term) // (2 ** 16)         # floor division -> int
     assert py3_inner != py2_inner  # they genuinely differ here
 
+    py2_target = 2 ** 64 // (tpb * (length_term + py2_inner))
     py3_target = 2 ** 64 / (tpb * (length_term + py3_inner))
-    assert _get_target(payload_len, ttl, tpb, extra) == py3_target
-
-    # Sanity: when the quotient is exact, Py2 and Py3 agree (ttl a power of two
-    # multiple that divides evenly).
-    exact_inner_ttl = 2 ** 18
-    assert (exact_inner_ttl * length_term) / (2 ** 16) == (
-        exact_inner_ttl * length_term
-    ) // (2 ** 16)
+    assert _get_target(payload_len, ttl, tpb, extra) == py2_target
+    assert py2_target != py3_target  # the fix is observable on these operands
 
 
 # --------------------------------------------------------------------------- #
@@ -122,3 +114,5 @@ def test_real_proofofwork_module_matches_reference():
 
     initial_hash = highlevelcrypto.double_sha512(b"module parity check")
     assert proofofwork.trial_value(7, initial_hash) == _trial_value(7, initial_hash)
+    assert proofofwork.getTarget(1000, 100_000, 1000, 1000) == \
+        _get_target(1000, 100_000, 1000, 1000)

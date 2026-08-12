@@ -304,10 +304,14 @@ def isProofOfWorkSufficient(
         TTL = 300
     POW, = unpack('>Q', highlevelcrypto.double_sha512(
         data[:8] + hashlib.sha512(data[8:]).digest())[0:8])
-    return POW <= 2 ** 64 / (
+    # Integer floor division, matching the Python 2 semantics of this
+    # formula exactly: a float target here is stricter in most parameter
+    # combinations, silently rejecting borderline objects that the rest
+    # of the network accepts.
+    return POW <= 2 ** 64 // (
         nonceTrialsPerByte * (
             len(data) + payloadLengthExtraBytes
-            + ((TTL * (len(data) + payloadLengthExtraBytes)) / (2 ** 16))))
+            + ((TTL * (len(data) + payloadLengthExtraBytes)) // (2 ** 16))))
 
 
 # Packet creation

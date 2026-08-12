@@ -1443,10 +1443,13 @@ class BMRPCDispatcher(object):
         # itself. Please do not yet add this to the api doc.
         payload = self._decode(payload, "hex")
 
-        # Let us do the POW
-        target = 2 ** 64 / ((
-            len(payload) + networkDefaultPayloadLengthExtraBytes + 8
-        ) * networkDefaultProofOfWorkNonceTrialsPerByte)
+        # Let us do the POW. The legacy pubkey formula has no TTL term,
+        # which is exactly getTarget with ttl=0 -- reuse it so the target
+        # stays the floored integer the network's PoW check expects.
+        target = proofofwork.getTarget(
+            len(payload), 0,
+            networkDefaultProofOfWorkNonceTrialsPerByte,
+            networkDefaultPayloadLengthExtraBytes)
         logger.info('(For pubkey message via API) Doing proof of work...')
         initialHash = hashlib.sha512(payload).digest()
         trialValue, nonce = proofofwork.run(target, initialHash)

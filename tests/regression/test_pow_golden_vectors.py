@@ -17,9 +17,10 @@ three independently written implementations (all three agreed bit-for-bit):
   spec of the protocol formula, and
 * the reference computation kept in the Phase 1 records.
 
-The tests are marked ``xfail(strict=True)`` while ``proofofwork.getTarget``
-and ``protocol.isProofOfWorkSufficient`` still use true division; the Phase 1
-fix flips them to hard guards by removing the markers.
+These were committed as ``xfail(strict=True)`` before the Phase 1 fix landed
+(every marked case failed under true division); with ``//`` restored in
+``proofofwork.getTarget`` and ``protocol.isProofOfWorkSufficient`` they are
+hard consensus guards.
 
 Formulas (all operands integers, ``//`` is the Python 2 meaning of ``/``):
 
@@ -43,12 +44,6 @@ import proofofwork
 import protocol
 
 pytestmark = pytest.mark.crypto
-
-XFAIL_DIVISION = pytest.mark.xfail(
-    strict=True,
-    reason="PoW target math still uses Python 3 true division; Phase 1"
-           " restores the exact Python 2 integer-floor semantics",
-)
 
 # (payloadLength, ttl, nonceTrialsPerByte, payloadLengthExtraBytes,
 #  exact Python 2 target)
@@ -86,32 +81,22 @@ GET_TARGET_VECTORS = [
 #  payloadLengthExtraBytes, effective ttl after the 300s clamp,
 #  exact Python 2 target)
 PROTOCOL_CHECK_VECTORS = [
-    pytest.param(108, 300, 1000, 1000, 300, 16573894046459,
-                 marks=XFAIL_DIVISION),
-    pytest.param(108, 3600, 1000, 1000, 3600, 15793445268586,
-                 marks=XFAIL_DIVISION),
-    pytest.param(300, 86400, 1000, 1000, 86400, 6122384359014,
-                 marks=XFAIL_DIVISION),
-    pytest.param(642, 2419200, 1000, 1000, 2419200, 296314197862,
-                 marks=XFAIL_DIVISION),
-    pytest.param(1008, 3600, 1000, 1000, 3600, 8709510894102,
-                 marks=XFAIL_DIVISION),
-    pytest.param(8200, 345600, 1000, 1000, 345600, 319617847590,
-                 marks=XFAIL_DIVISION),
-    pytest.param(65544, 86400, 1000, 1000, 86400, 119572858805,
-                 marks=XFAIL_DIVISION),
+    (108, 300, 1000, 1000, 300, 16573894046459),
+    (108, 3600, 1000, 1000, 3600, 15793445268586),
+    (300, 86400, 1000, 1000, 86400, 6122384359014),
+    (642, 2419200, 1000, 1000, 2419200, 296314197862),
+    (1008, 3600, 1000, 1000, 3600, 8709510894102),
+    (8200, 345600, 1000, 1000, 345600, 319617847590),
+    (65544, 86400, 1000, 1000, 86400, 119572858805),
     # TTL below the floor clamps up to 300 seconds.
-    pytest.param(1008, 100, 1000, 1000, 300, 9145634146608,
-                 marks=XFAIL_DIVISION),
-    pytest.param(1008, 3600, 2000, 2000, 3600, 2906830140830,
-                 marks=XFAIL_DIVISION),
+    (1008, 100, 1000, 1000, 300, 9145634146608),
+    (1008, 3600, 2000, 2000, 3600, 2906830140830),
     # Here the float target rounds *above* the Python 2 floor, so the pre-fix
     # boundary happens to coincide -- a hard guard even before the fix.
     (250008, 2419200, 1000, 1000, 2419200, 1938348388),
 ]
 
 
-@XFAIL_DIVISION
 @pytest.mark.parametrize(
     "payload_len, ttl, ntpb, extra, py2_target", GET_TARGET_VECTORS)
 def test_get_target_matches_python2_exactly(
@@ -121,7 +106,6 @@ def test_get_target_matches_python2_exactly(
     assert target == py2_target
 
 
-@XFAIL_DIVISION
 def test_get_target_returns_exact_int():
     """The target must be an exact int, immune to 53-bit float rounding."""
     target = proofofwork.getTarget(1000, 3600, 1000, 1000)
