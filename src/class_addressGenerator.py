@@ -23,6 +23,25 @@ class addressGenerator(StoppableThread):
 
     name = "addressGenerator"
 
+    @staticmethod
+    def _unblock_api(queueValue):
+        """Answer a request this thread is refusing to process.
+
+        Every ``continue`` here used to leave an API caller blocked on
+        ``apiAddressGeneratorReturnQueue.get()`` forever - and because the
+        RPC server handles one request at a time, the whole API stopped
+        answering. joinChan with a v2 address reached the version check
+        below and did exactly that.
+        """
+        try:
+            command = queueValue[0]
+        except (IndexError, TypeError):
+            command = None
+        if command in (
+                'createDeterministicAddresses', 'createChan', 'joinChan',
+                'getDeterministicAddress', 'createRandomAddress'):
+            queues.apiAddressGeneratorReturnQueue.put([])
+
     def stopThread(self):
         """Tell the thread to stop putting a special command to it's queue"""
         try:
@@ -156,6 +175,7 @@ class addressGenerator(StoppableThread):
                         'Programming error: A structure with the wrong number'
                         ' of values was passed into the addressGeneratorQueue.'
                         ' Here is the queueValue: %r\n', queueValue)
+                    self._unblock_api(queueValue)
                     continue
                 if addressVersionNumber < 3 or addressVersionNumber > 4:
                     self.logger.error(
@@ -163,6 +183,7 @@ class addressGenerator(StoppableThread):
                         ' queue has been given a request to create at least'
                         ' one version %s address which it cannot do.\n',
                         addressVersionNumber)
+                    self._unblock_api(queueValue)
                     continue
                 # The API passes these as str (config.get); coerce so the
                 # max() below does not compare str to int (a py3 TypeError

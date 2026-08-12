@@ -72,7 +72,7 @@ from binascii import hexlify, unhexlify
 from struct import pack, unpack
 
 import six
-from six.moves import configparser, http_client, xmlrpc_server
+from six.moves import configparser, http_client, queue, xmlrpc_server
 from six.moves.reprlib import repr  # pylint: disable=redefined-builtin,import-error
 
 import helper_inbox
@@ -526,6 +526,23 @@ class BMXMLRPCRequestHandler(xmlrpc_server.SimpleXMLRPCRequestHandler):
 class BMRPCDispatcher(object):
     """This class is used to dispatch API commands"""
 
+    # Address generation is CPU-bound (deterministic addresses hunt for a
+    # ripe prefix), so allow a generous wait -- but never an unbounded
+    # one: the RPC server answers one request at a time, so a reply that
+    # never comes took the whole API down with it.
+    _GENERATOR_TIMEOUT = 15 * 60
+
+    @staticmethod
+    def _generator_result():
+        """Collect the address generator's answer, or fail loudly"""
+        try:
+            return queues.apiAddressGeneratorReturnQueue.get(
+                timeout=BMRPCDispatcher._GENERATOR_TIMEOUT)
+        except queue.Empty:
+            raise APIError(
+                21, 'The address generator did not answer within %i seconds'
+                % BMRPCDispatcher._GENERATOR_TIMEOUT)
+
     def _decode_text(self, text):
         """Decode a base64 field that is documented to carry text.
 
@@ -841,7 +858,7 @@ class BMRPCDispatcher(object):
             'createRandomAddress', 4, streamNumberForAddress, label, 1, "",
             eighteenByteRipe, nonceTrialsPerByte, payloadLengthExtraBytes
         ))
-        return queues.apiAddressGeneratorReturnQueue.get()
+        return self._generator_result()
 
     @command('createDeterministicAddresses')
     def HandleCreateDeterministicAddresses(
@@ -912,7 +929,7 @@ class BMRPCDispatcher(object):
             eighteenByteRipe, nonceTrialsPerByte, payloadLengthExtraBytes
         ))
 
-        return {'addresses': queues.apiAddressGeneratorReturnQueue.get()}
+        return {'addresses': self._generator_result()}
 
     @command('getDeterministicAddress')
     def HandleGetDeterministicAddress(
@@ -944,7 +961,7 @@ class BMRPCDispatcher(object):
             'unused API address', numberOfAddresses, passphrase,
             eighteenByteRipe
         ))
-        return queues.apiAddressGeneratorReturnQueue.get()
+        return self._generator_result()
 
     @command('createChan')
     def HandleCreateChan(self, passphrase):
@@ -974,7 +991,7 @@ class BMRPCDispatcher(object):
             'createChan', addressVersionNumber, streamNumber, label,
             passphrase, True
         ))
-        queueReturn = queues.apiAddressGeneratorReturnQueue.get()
+        queueReturn = self._generator_result()
         try:
             return queueReturn[0]
         except IndexError:
@@ -998,11 +1015,19 @@ class BMRPCDispatcher(object):
 
         self._verifyAddress(suppliedAddress)
         suppliedAddress = addBMIfNotPresent(suppliedAddress)
+        # The generator only makes v3 and v4 addresses. It used to refuse
+        # anything else without answering, which left this call -- and
+        # therefore the whole single-threaded API -- blocked forever.
+        addressVersionNumber = decodeAddress(suppliedAddress)[1]
+        if addressVersionNumber not in (3, 4):
+            raise APIError(
+                11, 'Chan addresses must be version 3 or 4, not %i.'
+                % addressVersionNumber)
         queues.apiAddressGeneratorReturnQueue.queue.clear()
         queues.addressGeneratorQueue.put((
             'joinChan', suppliedAddress, label, passphrase, True
         ))
-        queueReturn = queues.apiAddressGeneratorReturnQueue.get()
+        queueReturn = self._generator_result()
         try:
             if queueReturn[0] == 'chan name does not match address':
                 raise APIError(18, 'Chan name does not match address.')

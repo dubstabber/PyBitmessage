@@ -46,17 +46,20 @@ def sqlQuery(sql_statement, *args):
     :rtype: list
     """
     assert sql_available
-    sql_lock.acquire()
-    sqlSubmitQueue.put(sql_statement)
+    # `with`, not acquire/release: anything raising in between (or a
+    # reply that never arrives) used to leave the lock held, and every
+    # other thread that touches the database then blocked forever -- one
+    # bad query wedged the whole daemon, API included.
+    with sql_lock:
+        sqlSubmitQueue.put(sql_statement)
 
-    if args == ():
-        sqlSubmitQueue.put('')
-    elif isinstance(args[0], (list, tuple)):
-        sqlSubmitQueue.put(args[0])
-    else:
-        sqlSubmitQueue.put(args)
-    queryreturn, _ = sqlReturnQueue.get()
-    sql_lock.release()
+        if args == ():
+            sqlSubmitQueue.put('')
+        elif isinstance(args[0], (list, tuple)):
+            sqlSubmitQueue.put(args[0])
+        else:
+            sqlSubmitQueue.put(args)
+        queryreturn, _ = sqlReturnQueue.get()
 
     return queryreturn
 
@@ -96,16 +99,15 @@ def sqlExecuteChunked(sql_statement, idCount, *args):
 def sqlExecute(sql_statement, *args):
     """Execute SQL statement (optionally with arguments)"""
     assert sql_available
-    sql_lock.acquire()
-    sqlSubmitQueue.put(sql_statement)
+    with sql_lock:
+        sqlSubmitQueue.put(sql_statement)
 
-    if args == ():
-        sqlSubmitQueue.put('')
-    else:
-        sqlSubmitQueue.put(args)
-    _, rowcount = sqlReturnQueue.get()
-    sqlSubmitQueue.put('commit')
-    sql_lock.release()
+        if args == ():
+            sqlSubmitQueue.put('')
+        else:
+            sqlSubmitQueue.put(args)
+        _, rowcount = sqlReturnQueue.get()
+        sqlSubmitQueue.put('commit')
     return rowcount
 
 
@@ -121,12 +123,11 @@ def sqlExecuteScript(sql_statement):
 def sqlStoredProcedure(procName):
     """Schedule procName to be run"""
     assert sql_available
-    sql_lock.acquire()
-    sqlSubmitQueue.put(procName)
-    if procName == "exit":
-        sqlSubmitQueue.task_done()
-        sqlSubmitQueue.put("terminate")
-    sql_lock.release()
+    with sql_lock:
+        sqlSubmitQueue.put(procName)
+        if procName == "exit":
+            sqlSubmitQueue.task_done()
+            sqlSubmitQueue.put("terminate")
 
 
 class SqlBulkExecute(object):
