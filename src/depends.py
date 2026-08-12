@@ -192,7 +192,10 @@ def check_ripemd160():
     """Check availability of the RIPEMD160 hash function"""
     try:
         from fallback import RIPEMD160Hash
-    except ImportError:
+    except ImportError as e:
+        # Surface fallback's actionable message ("install pycryptodome")
+        # instead of only the generic missing-dependency summary.
+        logger.error('RIPEMD160 is unavailable: %s', e)
         return False
     return RIPEMD160Hash is not None
 

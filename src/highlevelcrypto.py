@@ -16,7 +16,11 @@ try:
     from fallback import RIPEMD160Hash
     from pyelliptic import OpenSSL
     from pyelliptic import arithmetic as a
-except ImportError:
+except ModuleNotFoundError:
+    # Retry the packaged layout only when the *modules* are absent.
+    # A plain ImportError is a deliberate error raised inside a module
+    # (e.g. fallback's "install pycryptodome" message) and must
+    # propagate as-is instead of being masked by a doomed retry.
     from pybitmessage import pyelliptic
     from pybitmessage.fallback import RIPEMD160Hash
     from pybitmessage.pyelliptic import OpenSSL
