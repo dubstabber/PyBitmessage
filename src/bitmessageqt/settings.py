@@ -57,14 +57,12 @@ class SettingsDialog(QtGui.QDialog):
         if self.config.safeGetBoolean('bitmessagesettings', 'dontconnect'):
             self.firstrun = False
         try:
-            import pkg_resources
+            from plugins.plugin import iter_entry_points
         except ImportError:
             pass
         else:
             # Append proxy types defined in plugins
-            # FIXME: this should be a function in mod:`plugin`
-            for ep in pkg_resources.iter_entry_points(
-                    'bitmessage.proxyconfig'):
+            for ep in iter_entry_points('proxyconfig'):
                 try:
                     ep.load()
                 except Exception:  # it should add only functional plugins

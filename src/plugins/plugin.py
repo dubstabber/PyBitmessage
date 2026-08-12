@@ -4,10 +4,18 @@ Operating with plugins
 """
 import logging
 
-import pkg_resources
+from importlib.metadata import entry_points
 
 
 logger = logging.getLogger('default')
+
+
+def iter_entry_points(group):
+    """
+    :param str group: plugin group suffix (e.g. ``proxyconfig``)
+    :return: entry points of the ``bitmessage.`` + *group* group
+    """
+    return entry_points(group='bitmessage.' + group)
 
 
 def get_plugins(group, point='', name=None, fallback=None):
@@ -21,7 +29,7 @@ def get_plugins(group, point='', name=None, fallback=None):
     which name starts with ``point`` or equals to ``name``.
     If ``fallback`` kwarg specified, plugin with that name yield last.
     """
-    for ep in pkg_resources.iter_entry_points('bitmessage.' + group):
+    for ep in iter_entry_points(group):
         if name and ep.name == name or not point or ep.name.startswith(point):
             try:
                 plugin = ep.load().connect_plugin
@@ -31,9 +39,7 @@ def get_plugins(group, point='', name=None, fallback=None):
                     yield plugin
             except (AttributeError,
                     ImportError,
-                    ValueError,
-                    pkg_resources.DistributionNotFound,
-                    pkg_resources.UnknownExtra):
+                    ValueError):
                 logger.debug(
                     'Problem while loading %s', ep.name, exc_info=True)
                 continue
