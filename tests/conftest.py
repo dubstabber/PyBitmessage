@@ -83,6 +83,10 @@ def pytest_configure(config):
         "markers",
         "slow: starts a real daemon process; deselect with -m 'not slow'.",
     )
+    config.addinivalue_line(
+        "markers",
+        "tor: needs a real tor daemon; opt in with PYBITMESSAGE_TEST_TOR=1.",
+    )
 
 
 def imports(module_name):
