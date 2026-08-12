@@ -24,6 +24,13 @@ linux_only = pytest.mark.skipif(
     not sys.platform.startswith('linux'),
     reason='reads /proc to observe OS thread names')
 
+# On 3.10-3.13 (the installable floor) thread names are still set
+# Python-side but are not propagated to the OS; that cosmetic
+# degradation is accepted since python_prctl was dropped.
+py314_naming = pytest.mark.skipif(
+    sys.version_info < (3, 14),
+    reason='OS-visible thread naming is native only since Python 3.14')
+
 
 def _read_comm(tid):
     with open('/proc/self/task/%d/comm' % tid) as f:
@@ -40,6 +47,7 @@ def test_threads_module_has_no_prctl():
 
 
 @linux_only
+@py314_naming
 def test_set_thread_name_renames_current_thread_os_visibly():
     from threads import set_thread_name
 
@@ -56,6 +64,7 @@ def test_set_thread_name_renames_current_thread_os_visibly():
 
 
 @linux_only
+@py314_naming
 def test_thread_constructed_with_name_is_os_visible():
     """StoppableThread(name=...) pattern: name applied at thread start"""
     result = {}
@@ -70,6 +79,7 @@ def test_thread_constructed_with_name_is_os_visible():
 
 
 @linux_only
+@py314_naming
 def test_main_thread_rename_updates_process_comm():
     """bitmessagemain.py:161 set_thread_name('PyBitmessage') names the
     process: the main thread's comm is /proc/<pid>/comm."""
