@@ -52,6 +52,16 @@ SRC_DIR = os.path.join(REPO_ROOT, "src")
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
+# --- Run the suite in daemon (headless) mode ---------------------------------
+# state.enableGUI defaults to True; bitmessagemain clears it for -d/-t runs.
+# Tests import application modules directly, so mirror daemon mode here.
+# (Historically tr.translateText called os._exit(0) when PyQt4 was missing
+# and enableGUI was left True -- which silently killed the whole pytest
+# process with exit code 0 mid-run.)
+import state  # noqa: E402  (needs SRC_DIR on sys.path first)
+
+state.enableGUI = False
+
 
 def pytest_configure(config):
     """Register the custom markers this suite uses."""
