@@ -40,44 +40,54 @@ class DownloadThread(StoppableThread):
 
     def run(self):
         while not self._stopped:
-            requested = 0
-            # Choose downloading peers randomly
-            connections = self.pool.establishedConnections()
-            random.shuffle(connections)
-            requestChunk = max(int(
-                min(self.maxRequestChunk, len(missingObjects))
-                / len(connections)), 1) if connections else 1
-
-            for i in connections:
-                now = time.time()
-                # avoid unnecessary delay
-                if i.skipUntil >= now:
-                    continue
-                try:
-                    request = i.objectsNewToMe.randomKeys(requestChunk)
-                except KeyError:
-                    continue
-                payload = bytearray()
-                chunkCount = 0
-                for chunk in request:
-                    if chunk in state.Inventory and not dandelion_ins.hasHash(chunk):
-                        try:
-                            del i.objectsNewToMe[chunk]
-                        except KeyError:
-                            pass
-                        continue
-                    payload.extend(chunk)
-                    chunkCount += 1
-                    missingObjects[chunk] = now
-                if not chunkCount:
-                    continue
-                payload[0:0] = addresses.encodeVarint(chunkCount)
-                i.append_write_buf(protocol.CreatePacket('getdata', payload))
-                self.logger.debug(
-                    '%s:%i Requesting %i objects',
-                    i.destination.host, i.destination.port, chunkCount)
-                requested += chunkCount
-            if time.time() >= self.lastCleaned + self.cleanInterval:
-                self.cleanPending()
-            if not requested:
+            try:
+                self._iteration()
+            except Exception:  # pylint: disable=broad-exception-caught
+                # One bad connection or object must not kill the
+                # downloader for the life of the process.
+                self.logger.exception(
+                    'Downloader iteration failed; thread continues')
                 self.stop.wait(1)
+
+    def _iteration(self):
+        requested = 0
+        # Choose downloading peers randomly
+        connections = self.pool.establishedConnections()
+        random.shuffle(connections)
+        requestChunk = max(int(
+            min(self.maxRequestChunk, len(missingObjects))
+            / len(connections)), 1) if connections else 1
+
+        for i in connections:
+            now = time.time()
+            # avoid unnecessary delay
+            if i.skipUntil >= now:
+                continue
+            try:
+                request = i.objectsNewToMe.randomKeys(requestChunk)
+            except KeyError:
+                continue
+            payload = bytearray()
+            chunkCount = 0
+            for chunk in request:
+                if chunk in state.Inventory and not dandelion_ins.hasHash(chunk):
+                    try:
+                        del i.objectsNewToMe[chunk]
+                    except KeyError:
+                        pass
+                    continue
+                payload.extend(chunk)
+                chunkCount += 1
+                missingObjects[chunk] = now
+            if not chunkCount:
+                continue
+            payload[0:0] = addresses.encodeVarint(chunkCount)
+            i.append_write_buf(protocol.CreatePacket(b'getdata', payload))
+            self.logger.debug(
+                '%s:%i Requesting %i objects',
+                i.destination.host, i.destination.port, chunkCount)
+            requested += chunkCount
+        if time.time() >= self.lastCleaned + self.cleanInterval:
+            self.cleanPending()
+        if not requested:
+            self.stop.wait(1)

@@ -49,64 +49,72 @@ class InvThread(StoppableThread):
                 continue
             connection.objectsNewToThem[hashId] = time()
 
-    def run(self):  # pylint: disable=too-many-branches
-        while not state.shutdown:  # pylint: disable=too-many-nested-blocks
-            chunk = []
-            while True:
-                # Dandelion fluff trigger by expiration
-                handleExpiredDandelion(dandelion_ins.expire(invQueue), self.pool)
-                try:
-                    data = invQueue.get(False)
-                    chunk.append((data[0], data[1]))
-                    # locally generated
-                    if len(data) == 2 or data[2] is None:
-                        self.handleLocallyGenerated(data[0], data[1])
-                except queue.Empty:
-                    break
-
-            if chunk:
-                for connection in self.pool.connections():
-                    fluffs = []
-                    stems = []
-                    for inv in chunk:
-                        if inv[0] not in connection.streams:
-                            continue
-                        try:
-                            with connection.objectsNewToThemLock:
-                                del connection.objectsNewToThem[inv[1]]
-                        except KeyError:
-                            continue
-                        try:
-                            if connection == dandelion_ins.objectChildStem(inv[1]):
-                                # Fluff trigger by RNG
-                                # auto-ignore if config set to 0, i.e. dandelion is off
-                                if random.randint(1, 100) >= dandelion_ins.enabled:  # nosec B311
-                                    fluffs.append(inv[1])
-                                # send a dinv only if the stem node supports dandelion
-                                elif connection.services & protocol.NODE_DANDELION > 0:
-                                    stems.append(inv[1])
-                                else:
-                                    fluffs.append(inv[1])
-                        except KeyError:
-                            fluffs.append(inv[1])
-
-                    if fluffs:
-                        random.shuffle(fluffs)
-                        connection.append_write_buf(protocol.CreatePacket(
-                            'inv',
-                            addresses.encodeVarint(
-                                len(fluffs)) + ''.join(fluffs)))
-                    if stems:
-                        random.shuffle(stems)
-                        connection.append_write_buf(protocol.CreatePacket(
-                            'dinv',
-                            addresses.encodeVarint(
-                                len(stems)) + ''.join(stems)))
-
-            invQueue.iterate()
-            for _ in range(len(chunk)):
-                invQueue.task_done()
-
-            dandelion_ins.reRandomiseStems()
-
+    def run(self):
+        while not state.shutdown:
+            try:
+                self._iteration()
+            except Exception:  # pylint: disable=broad-exception-caught
+                # One bad connection or object must not kill the inv
+                # broadcaster for the life of the process.
+                self.logger.exception(
+                    'InvBroadcaster iteration failed; thread continues')
             self.stop.wait(1)
+
+    def _iteration(self):  # pylint: disable=too-many-branches
+        chunk = []
+        while True:
+            # Dandelion fluff trigger by expiration
+            handleExpiredDandelion(dandelion_ins.expire(invQueue), self.pool)
+            try:
+                data = invQueue.get(False)
+                chunk.append((data[0], data[1]))
+                # locally generated
+                if len(data) == 2 or data[2] is None:
+                    self.handleLocallyGenerated(data[0], data[1])
+            except queue.Empty:
+                break
+
+        if chunk:
+            for connection in self.pool.connections():
+                fluffs = []
+                stems = []
+                for inv in chunk:
+                    if inv[0] not in connection.streams:
+                        continue
+                    try:
+                        with connection.objectsNewToThemLock:
+                            del connection.objectsNewToThem[inv[1]]
+                    except KeyError:
+                        continue
+                    try:
+                        if connection == dandelion_ins.objectChildStem(inv[1]):
+                            # Fluff trigger by RNG
+                            # auto-ignore if config set to 0, i.e. dandelion is off
+                            if random.randint(1, 100) >= dandelion_ins.enabled:  # nosec B311
+                                fluffs.append(inv[1])
+                            # send a dinv only if the stem node supports dandelion
+                            elif connection.services & protocol.NODE_DANDELION > 0:
+                                stems.append(inv[1])
+                            else:
+                                fluffs.append(inv[1])
+                    except KeyError:
+                        fluffs.append(inv[1])
+
+                if fluffs:
+                    random.shuffle(fluffs)
+                    connection.append_write_buf(protocol.CreatePacket(
+                        b'inv',
+                        addresses.encodeVarint(
+                            len(fluffs)) + b''.join(fluffs)))
+                if stems:
+                    random.shuffle(stems)
+                    connection.append_write_buf(protocol.CreatePacket(
+                        b'dinv',
+                        addresses.encodeVarint(
+                            len(stems)) + b''.join(stems)))
+
+        invQueue.iterate()
+        for _ in range(len(chunk)):
+            invQueue.task_done()
+
+        dandelion_ins.reRandomiseStems()

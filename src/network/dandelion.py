@@ -2,6 +2,7 @@
 Dandelion class definition, tracks stages
 """
 import logging
+from binascii import hexlify
 from collections import namedtuple
 from random import choice, expovariate, sample
 from threading import RLock
@@ -84,9 +85,10 @@ class Dandelion:  # pylint: disable=old-style-class
     def removeHash(self, hashId, reason="no reason specified"):
         """Switch inventory vector from stem to fluff mode"""
         if logger.isEnabledFor(logging.DEBUG):
+            # iterating bytes yields ints on py3; ord() would TypeError
             logger.debug(
                 '%s entering fluff mode due to %s.',
-                ''.join('%02x' % ord(i) for i in hashId), reason)
+                hexlify(bytes(hashId)).decode(), reason)
         with self.lock:
             try:
                 del self.hashMap[hashId]

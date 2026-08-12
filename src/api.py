@@ -1562,14 +1562,14 @@ class BMRPCDispatcher(object):
                 'host': i.destination.host,
                 'port': i.destination.port,
                 'fullyEstablished': i.fullyEstablished,
-                'userAgent': str(i.userAgent)
+                'userAgent': bytes(i.userAgent).decode('utf-8', 'replace')
             })
         for i in stats.pool.outboundConnections.values():
             outboundConnections.append({
                 'host': i.destination.host,
                 'port': i.destination.port,
                 'fullyEstablished': i.fullyEstablished,
-                'userAgent': str(i.userAgent)
+                'userAgent': bytes(i.userAgent).decode('utf-8', 'replace')
             })
         return {
             'inbound': inboundConnections,

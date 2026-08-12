@@ -237,9 +237,10 @@ class TCPConnection(BMProto, TLSDispatcher):
                         and not k.host.endswith('.onion')
                     ]
                     # sent 250 only if the remote isn't interested in it
+                    # (// : random.sample requires an int count on py3)
                     elemCount = min(
                         len(filtered),
-                        maxAddrCount / 2 if n else maxAddrCount)
+                        maxAddrCount // 2 if n else maxAddrCount)
                     addrs[s] = random.sample(filtered,
                                              elemCount)  # nosec B311
         for substream in addrs:
@@ -261,7 +262,7 @@ class TCPConnection(BMProto, TLSDispatcher):
                 'Sending huge inv message with %i objects to just this'
                 ' one peer', objectCount)
             self.append_write_buf(protocol.CreatePacket(
-                'inv', addresses.encodeVarint(objectCount) + payload))
+                b'inv', addresses.encodeVarint(objectCount) + payload))
 
         # Select all hashes for objects in this stream.
         bigInvList = {}

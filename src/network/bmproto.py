@@ -63,7 +63,7 @@ class BMProto(AdvancedDispatcher, ObjectTracker):
         # canonical identifier of network group
         self.network_group = None
         # userAgent initialization
-        self.userAgent = ''
+        self.userAgent = b''
         # track port check requests, only allow one per connection
         # completely disable port checks for now
         self.portCheckRequested = True
@@ -115,6 +115,18 @@ class BMProto(AdvancedDispatcher, ObjectTracker):
             return False
         if self.payloadLength > protocol.MAX_MESSAGE_SIZE:
             self.invalid = True
+            if self.socket.type == socket.SOCK_STREAM:
+                # Close *before* buffering the frame: payloadLength is
+                # attacker-controlled up to ~4 GiB and the dispatcher
+                # would otherwise happily accumulate it all in memory
+                # just to discard it in state_bm_command.
+                logger.info(
+                    '%s:%i announced a %i byte frame, closing',
+                    self.destination.host, self.destination.port,
+                    self.payloadLength)
+                self.close_reason = "Oversized frame announced"
+                self.set_state("close")
+                return False
         self.set_state(
             "bm_command",
             length=protocol.Header.size, expectBytes=self.payloadLength)
@@ -340,6 +352,8 @@ class BMProto(AdvancedDispatcher, ObjectTracker):
         # banTime = err_values[1]
         # inventoryVector = err_values[2]
         errorText = err_values[3]
+        if isinstance(errorText, (bytes, bytearray)):
+            errorText = bytes(errorText).decode('utf-8', 'replace')
         logger.error(
             '%s:%i error: %i, %s', self.destination.host,
             self.destination.port, fatalStatus, errorText)
@@ -359,7 +373,9 @@ class BMProto(AdvancedDispatcher, ObjectTracker):
         if now < self.skipUntil:
             return True
         for i in items:
-            self.pendingUpload[str(i)] = now
+            # Inventory hashes must stay raw 32-byte keys: py2's str()
+            # was a byte copy, py3's str() is the repr.
+            self.pendingUpload[bytes(i)] = now
         return True
 
     def _command_inv(self, extend_dandelion_stem=False):
@@ -378,7 +394,7 @@ class BMProto(AdvancedDispatcher, ObjectTracker):
         if extend_dandelion_stem and not dandelion_ins.enabled:
             return True
 
-        for i in map(str, items):
+        for i in map(bytes, items):
             if i in state.Inventory and not dandelion_ins.hasHash(i):
                 continue
             if extend_dandelion_stem and not dandelion_ins.hasHash(i):
@@ -523,7 +539,7 @@ class BMProto(AdvancedDispatcher, ObjectTracker):
         """Incoming ping, respond to it."""
         if config.safeGetBoolean('bootstrap', 'commands'):
             return
-        self.append_write_buf(protocol.CreatePacket('pong'))
+        self.append_write_buf(protocol.CreatePacket(b'pong'))
         return True
 
     @staticmethod
@@ -577,12 +593,13 @@ class BMProto(AdvancedDispatcher, ObjectTracker):
         if not self.peerValidityChecks():
             # ABORT afterwards
             return True
-        self.append_write_buf(protocol.CreatePacket('verack'))
+        self.append_write_buf(protocol.CreatePacket(b'verack'))
         self.verackSent = True
         ua_valid = re.match(
-            r'^/[a-zA-Z]+:[0-9]+\.?[\w\s\(\)\./:;-]*/$', self.userAgent)
+            rb'^/[a-zA-Z]+:[0-9]+\.?[\w\s\(\)\./:;-]*/$',
+            bytes(self.userAgent))
         if not ua_valid:
-            self.userAgent = '/INVALID:0/'
+            self.userAgent = b'/INVALID:0/'
         if not self.isOutbound:
             self.append_write_buf(protocol.assembleVersionMessage(
                 self.destination.host, self.destination.port,

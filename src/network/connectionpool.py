@@ -225,9 +225,10 @@ class BMConnectionPool(object):
             connection_base = TCPConnection
         elif proxy_type == 'SOCKS5':
             connection_base = Socks5BMConnection
-            hostname = random.choice([  # nosec B311
-                'quzwelsuziwqgpt2.onion', None
-            ])
+            # The historical onion bootstrap was a v2 address
+            # (quzwelsuziwqgpt2.onion); Tor removed v2 support in 2021,
+            # so that path could never succeed -- use the clearnet
+            # bootstrap hosts through the proxy instead.
         elif proxy_type == 'SOCKS4a':
             connection_base = Socks4aBMConnection  # FIXME: I cannot test
         else:
@@ -414,7 +415,7 @@ class BMConnectionPool(object):
                     i.close_reason = "Bootstrap idle"
                     i.set_state("close")
                 else:
-                    i.append_write_buf(protocol.CreatePacket('ping'))
+                    i.append_write_buf(protocol.CreatePacket(b'ping'))
         for i in (
             self.connections()
             + list(self.listeningSockets.values()) + list(self.udpSockets.values())
