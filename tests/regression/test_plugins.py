@@ -75,13 +75,29 @@ def test_yields_connect_plugin(monkeypatch):
 
 
 def test_name_filter_exact_match(monkeypatch):
+    """name= selects that plugin whatever the entry point order.
+
+    The original condition parsed as '(name and ep.name == name) or (not
+    point) or ...', so with point='' it matched everything and
+    start_proxyconfig() applied whichever proxyconfig plugin happened to
+    come first instead of the configured socksproxytype -- i.e. traffic
+    could bypass the proxy the user asked for. The non-matching entry
+    point is deliberately listed first here.
+    """
     eps = [
-        FakeEntryPoint('stem', _module_with_plugin('STEM')),
         FakeEntryPoint('other', _module_with_plugin('OTHER')),
+        FakeEntryPoint('stem', _module_with_plugin('STEM')),
     ]
     _patch_entry_points(monkeypatch, eps)
     # matches helper_startup.py: get_plugin('proxyconfig', name=proxy_type)
     assert get_plugin('proxyconfig', name='stem') == 'STEM'
+
+
+def test_name_filter_rejects_unknown_name(monkeypatch):
+    """An unconfigured plugin name must yield nothing, not a stand-in"""
+    eps = [FakeEntryPoint('stem', _module_with_plugin('STEM'))]
+    _patch_entry_points(monkeypatch, eps)
+    assert get_plugin('proxyconfig', name='some-other-proxy') is None
 
 
 def test_point_prefix_filter(monkeypatch):

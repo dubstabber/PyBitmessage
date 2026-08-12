@@ -25,12 +25,24 @@ def get_plugins(group, point='', name=None, fallback=None):
     :param name: exact plugin name
     :param fallback: fallback plugin name
 
-    Iterate through plugins (``connect_plugin`` attribute of entry point)
-    which name starts with ``point`` or equals to ``name``.
+    Iterate through plugins (``connect_plugin`` attribute of entry point).
+    If ``name`` is given only the plugin with exactly that name is
+    yielded, otherwise every plugin whose name starts with ``point``
+    (all of them when ``point`` is empty).
     If ``fallback`` kwarg specified, plugin with that name yield last.
     """
     for ep in iter_entry_points(group):
-        if name and ep.name == name or not point or ep.name.startswith(point):
+        # `name` selects exactly one plugin, `point` a prefix. The
+        # original expression parsed as
+        # `(name and ep.name == name) or (not point) or ...`, so with the
+        # default point='' it was always true and `name` never filtered:
+        # start_proxyconfig() would apply whichever proxyconfig plugin
+        # came first rather than the configured socksproxytype.
+        if name:
+            matched = ep.name == name
+        else:
+            matched = not point or ep.name.startswith(point)
+        if matched:
             try:
                 plugin = ep.load().connect_plugin
                 if ep.name == fallback:
