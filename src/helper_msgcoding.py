@@ -19,6 +19,14 @@ except ImportError as err:
         " or `uv sync`."
     ) from err
 
+
+def _as_text(value):
+    """Decode UTF-8 bytes to text, pass text through"""
+    if isinstance(value, bytes):
+        return value.decode('utf-8', 'replace')
+    return value
+
+
 BITMESSAGE_ENCODING_IGNORE = 0
 BITMESSAGE_ENCODING_TRIVIAL = 1
 BITMESSAGE_ENCODING_SIMPLE = 2
@@ -73,10 +81,17 @@ class MsgEncode(object):
 
     def encodeSimple(self, message):
         """Handle simple encoding"""
+        # Callers pass either text or raw UTF-8 bytes: the API
+        # base64-decodes both fields into bytes and sqlite hands back
+        # whatever was stored. Interpolating bytes with '%s' embeds the
+        # *repr*, so a message sent through the API went onto the wire as
+        # "Subject:b'hello'\nBody:b'world'" - visible to every recipient
+        # and impossible to undo after the fact.
+        subject = _as_text(message['subject'])
+        body = _as_text(message['body'])
         # The wire carries bytes, and the message length field must count
         # encoded bytes (they differ from characters for non-ASCII text).
-        self.data = (
-            'Subject:%(subject)s\nBody:%(body)s' % message).encode('utf-8')
+        self.data = ('Subject:%s\nBody:%s' % (subject, body)).encode('utf-8')
         self.length = len(self.data)
 
     def encodeTrivial(self, message):

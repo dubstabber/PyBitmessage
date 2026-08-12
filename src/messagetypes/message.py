@@ -34,8 +34,11 @@ class Message(MsgBase):
     def encode(self, data):
         """Encode a message"""
         super(Message, self).__init__()
-        self.data["subject"] = data.get("subject", "")
-        self.data["body"] = data.get("body", "")
+        # normalize like decode() does: the API hands over bytes, and
+        # msgpack would then carry a bin field where every other client
+        # expects text
+        self.data["subject"] = self._as_text(data.get("subject", ""))
+        self.data["body"] = self._as_text(data.get("body", ""))
 
         return self.data
 

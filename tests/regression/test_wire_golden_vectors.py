@@ -209,6 +209,47 @@ def test_encode_simple_produces_utf8_bytes_with_byte_length():
     assert encoded.length == len(expected)
 
 
+def test_encode_simple_accepts_bytes_fields():
+    """Bytes fields must encode as their *text*, never as a repr.
+
+    The API base64-decodes subject and body into bytes and sqlite hands
+    back whatever was stored, so MsgEncode is routinely called with bytes.
+    ``'%s' % b'hello'`` yields ``"b'hello'"``, and a two-node soak over Tor
+    confirmed the damage: the recipient's inbox showed the subject as
+    ``b'soak-1786551914'``. The payload must be identical either way.
+    """
+    from_bytes = MsgEncode(
+        {"subject": b"h\xc3\xa9llo", "body": b"w\xc3\xb6rld"},
+        BITMESSAGE_ENCODING_SIMPLE)
+    from_text = MsgEncode(
+        {"subject": "héllo", "body": "wörld"}, BITMESSAGE_ENCODING_SIMPLE)
+    assert from_bytes.data == from_text.data
+    assert b"b'" not in from_bytes.data
+    assert from_bytes.length == from_text.length
+
+
+def test_encode_simple_bytes_roundtrip_through_decode():
+    """What the recipient decodes is the text the sender supplied"""
+    encoded = MsgEncode(
+        {"subject": b"soak-1786551914", "body": b"hello over tor"},
+        BITMESSAGE_ENCODING_SIMPLE)
+    decoded = MsgDecode(BITMESSAGE_ENCODING_SIMPLE, encoded.data)
+    assert decoded.subject == "soak-1786551914"
+    assert decoded.body == "hello over tor"
+
+
+def test_extended_encode_normalizes_bytes_fields():
+    """msgpack would otherwise carry a bin field where peers expect text"""
+    from_bytes = MsgEncode(
+        {"subject": b"subj", "body": b"body"}, BITMESSAGE_ENCODING_EXTENDED)
+    from_text = MsgEncode(
+        {"subject": "subj", "body": "body"}, BITMESSAGE_ENCODING_EXTENDED)
+    assert from_bytes.data == from_text.data
+    decoded = MsgDecode(BITMESSAGE_ENCODING_EXTENDED, from_bytes.data)
+    assert decoded.subject == "subj"
+    assert decoded.body == "body"
+
+
 def test_decode_simple_from_wire_bytes():
     """decodeSimple is fed decrypted wire *bytes*."""
     decoded = MsgDecode(
