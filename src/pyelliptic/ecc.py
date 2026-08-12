@@ -176,10 +176,10 @@ class ECC(object):
             group = OpenSSL.EC_KEY_get0_group(key)
             pub_key = OpenSSL.EC_KEY_get0_public_key(key)
 
-            if OpenSSL.EC_POINT_get_affine_coordinates_GFp(
+            if OpenSSL.EC_POINT_get_affine_coordinates(
                     group, pub_key, pub_key_x, pub_key_y, 0) == 0:
                 raise Exception(
-                    "[OpenSSL] EC_POINT_get_affine_coordinates_GFp FAIL ...")
+                    "[OpenSSL] EC_POINT_get_affine_coordinates FAIL ...")
 
             privkey = OpenSSL.malloc(0, OpenSSL.BN_num_bytes(priv_key))
             pubkeyx = OpenSSL.malloc(0, OpenSSL.BN_num_bytes(pub_key_x))
@@ -224,13 +224,13 @@ class ECC(object):
             other_group = OpenSSL.EC_KEY_get0_group(other_key)
             other_pub_key = OpenSSL.EC_POINT_new(other_group)
 
-            if OpenSSL.EC_POINT_set_affine_coordinates_GFp(other_group,
+            if OpenSSL.EC_POINT_set_affine_coordinates(other_group,
                                                            other_pub_key,
                                                            other_pub_key_x,
                                                            other_pub_key_y,
                                                            0) == 0:
                 raise Exception(
-                    "[OpenSSL] EC_POINT_set_affine_coordinates_GFp FAIL ...")
+                    "[OpenSSL] EC_POINT_set_affine_coordinates FAIL ...")
             if OpenSSL.EC_KEY_set_public_key(other_key, other_pub_key) == 0:
                 raise Exception("[OpenSSL] EC_KEY_set_public_key FAIL ...")
             if OpenSSL.EC_KEY_check_key(other_key) == 0:
@@ -303,12 +303,12 @@ class ECC(object):
             group = OpenSSL.EC_KEY_get0_group(key)
             pub_key = OpenSSL.EC_POINT_new(group)
 
-            if OpenSSL.EC_POINT_set_affine_coordinates_GFp(group, pub_key,
+            if OpenSSL.EC_POINT_set_affine_coordinates(group, pub_key,
                                                            pub_key_x,
                                                            pub_key_y,
                                                            0) == 0:
                 raise Exception(
-                    "[OpenSSL] EC_POINT_set_affine_coordinates_GFp FAIL ...")
+                    "[OpenSSL] EC_POINT_set_affine_coordinates FAIL ...")
             if OpenSSL.EC_KEY_set_public_key(key, pub_key) == 0:
                 raise Exception("[OpenSSL] EC_KEY_set_public_key FAIL ...")
             if OpenSSL.EC_KEY_check_key(key) == 0:
@@ -355,19 +355,22 @@ class ECC(object):
             group = OpenSSL.EC_KEY_get0_group(key)
             pub_key = OpenSSL.EC_POINT_new(group)
 
-            if OpenSSL.EC_POINT_set_affine_coordinates_GFp(group, pub_key,
+            if OpenSSL.EC_POINT_set_affine_coordinates(group, pub_key,
                                                            pub_key_x,
                                                            pub_key_y,
                                                            0) == 0:
                 raise Exception(
-                    "[OpenSSL] EC_POINT_set_affine_coordinates_GFp FAIL ...")
+                    "[OpenSSL] EC_POINT_set_affine_coordinates FAIL ...")
             if OpenSSL.EC_KEY_set_public_key(key, pub_key) == 0:
                 raise Exception("[OpenSSL] EC_KEY_set_public_key FAIL ...")
             if OpenSSL.EC_KEY_check_key(key) == 0:
                 raise Exception("[OpenSSL] EC_KEY_check_key FAIL ...")
 
             if OpenSSL._hexversion > 0x10100000 and not OpenSSL._libreSSL:
-                OpenSSL.EVP_MD_CTX_new(md_ctx)
+                # EVP_MD_CTX_reset is the 1.1.0+ analogue of the old
+                # EVP_MD_CTX_init; calling EVP_MD_CTX_new here instead
+                # allocated a second context and leaked it on every call.
+                OpenSSL.EVP_MD_CTX_reset(md_ctx)
             else:
                 OpenSSL.EVP_MD_CTX_init(md_ctx)
             OpenSSL.EVP_DigestInit_ex(md_ctx, digest_alg(), None)
@@ -420,18 +423,19 @@ class ECC(object):
             group = OpenSSL.EC_KEY_get0_group(key)
             pub_key = OpenSSL.EC_POINT_new(group)
 
-            if OpenSSL.EC_POINT_set_affine_coordinates_GFp(group, pub_key,
+            if OpenSSL.EC_POINT_set_affine_coordinates(group, pub_key,
                                                            pub_key_x,
                                                            pub_key_y,
                                                            0) == 0:
                 raise Exception(
-                    "[OpenSSL] EC_POINT_set_affine_coordinates_GFp FAIL ...")
+                    "[OpenSSL] EC_POINT_set_affine_coordinates FAIL ...")
             if OpenSSL.EC_KEY_set_public_key(key, pub_key) == 0:
                 raise Exception("[OpenSSL] EC_KEY_set_public_key FAIL ...")
             if OpenSSL.EC_KEY_check_key(key) == 0:
                 raise Exception("[OpenSSL] EC_KEY_check_key FAIL ...")
             if OpenSSL._hexversion > 0x10100000 and not OpenSSL._libreSSL:
-                OpenSSL.EVP_MD_CTX_new(md_ctx)
+                # See sign(): reset, not new -- new leaked a context per call.
+                OpenSSL.EVP_MD_CTX_reset(md_ctx)
             else:
                 OpenSSL.EVP_MD_CTX_init(md_ctx)
             OpenSSL.EVP_DigestInit_ex(md_ctx, digest_alg(), None)

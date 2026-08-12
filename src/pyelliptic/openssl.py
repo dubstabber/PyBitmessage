@@ -175,22 +175,30 @@ class _OpenSSL(object):
         self.EC_KEY_get0_group.restype = ctypes.c_void_p
         self.EC_KEY_get0_group.argtypes = [ctypes.c_void_p]
 
-        self.EC_POINT_get_affine_coordinates_GFp = \
-            self._lib.EC_POINT_get_affine_coordinates_GFp
-        self.EC_POINT_get_affine_coordinates_GFp.restype = ctypes.c_int
-        self.EC_POINT_get_affine_coordinates_GFp.argtypes = [ctypes.c_void_p,
-                                                             ctypes.POINTER(EC_POINT),
-                                                             ctypes.POINTER(BIGNUM),
-                                                             ctypes.POINTER(BIGNUM),
-                                                             ctypes.c_void_p]
+        try:
+            # Deprecated since OpenSSL 3.0; absent on no-deprecated builds.
+            # Kept only as the pre-1.1.1 fallback for the generic name below.
+            self.EC_POINT_get_affine_coordinates_GFp = \
+                self._lib.EC_POINT_get_affine_coordinates_GFp
+            self.EC_POINT_get_affine_coordinates_GFp.restype = ctypes.c_int
+            self.EC_POINT_get_affine_coordinates_GFp.argtypes = [ctypes.c_void_p,
+                                                                 ctypes.POINTER(EC_POINT),
+                                                                 ctypes.POINTER(BIGNUM),
+                                                                 ctypes.POINTER(BIGNUM),
+                                                                 ctypes.c_void_p]
+        except AttributeError:
+            self.EC_POINT_get_affine_coordinates_GFp = None
 
         try:
             self.EC_POINT_get_affine_coordinates = \
                 self._lib.EC_POINT_get_affine_coordinates
         except AttributeError:
-            # OpenSSL docs say only use this for backwards compatibility
+            # Pre-1.1.1 OpenSSL has no field-agnostic name. The prime-field
+            # variant is correct for every curve this codebase uses; the
+            # binary-field _GF2m variant that used to sit here silently
+            # computed wrong results for prime curves.
             self.EC_POINT_get_affine_coordinates = \
-                self._lib.EC_POINT_get_affine_coordinates_GF2m
+                self._lib.EC_POINT_get_affine_coordinates_GFp
         self.EC_POINT_get_affine_coordinates.restype = ctypes.c_int
         self.EC_POINT_get_affine_coordinates.argtypes = [ctypes.c_void_p,
                                                          ctypes.POINTER(EC_POINT),
@@ -213,22 +221,27 @@ class _OpenSSL(object):
         self.EC_KEY_set_group.argtypes = [ctypes.c_void_p,
                                           ctypes.c_void_p]
 
-        self.EC_POINT_set_affine_coordinates_GFp = \
-            self._lib.EC_POINT_set_affine_coordinates_GFp
-        self.EC_POINT_set_affine_coordinates_GFp.restype = ctypes.c_int
-        self.EC_POINT_set_affine_coordinates_GFp.argtypes = [ctypes.c_void_p,
-                                                             ctypes.POINTER(EC_POINT),
-                                                             ctypes.POINTER(BIGNUM),
-                                                             ctypes.POINTER(BIGNUM),
-                                                             ctypes.c_void_p]
+        try:
+            # Deprecated since OpenSSL 3.0; absent on no-deprecated builds.
+            # Kept only as the pre-1.1.1 fallback for the generic name below.
+            self.EC_POINT_set_affine_coordinates_GFp = \
+                self._lib.EC_POINT_set_affine_coordinates_GFp
+            self.EC_POINT_set_affine_coordinates_GFp.restype = ctypes.c_int
+            self.EC_POINT_set_affine_coordinates_GFp.argtypes = [ctypes.c_void_p,
+                                                                 ctypes.POINTER(EC_POINT),
+                                                                 ctypes.POINTER(BIGNUM),
+                                                                 ctypes.POINTER(BIGNUM),
+                                                                 ctypes.c_void_p]
+        except AttributeError:
+            self.EC_POINT_set_affine_coordinates_GFp = None
 
         try:
             self.EC_POINT_set_affine_coordinates = \
                 self._lib.EC_POINT_set_affine_coordinates
         except AttributeError:
-            # OpenSSL docs say only use this for backwards compatibility
+            # Pre-1.1.1 fallback; see EC_POINT_get_affine_coordinates above.
             self.EC_POINT_set_affine_coordinates = \
-                self._lib.EC_POINT_set_affine_coordinates_GF2m
+                self._lib.EC_POINT_set_affine_coordinates_GFp
         self.EC_POINT_set_affine_coordinates.restype = ctypes.c_int
         self.EC_POINT_set_affine_coordinates.argtypes = [ctypes.c_void_p,
                                                          ctypes.POINTER(EC_POINT),
@@ -813,6 +826,14 @@ def loadOpenSSL():
     else:
         libdir.append('libcrypto.so')
         libdir.append('libssl.so')
+        # Versioned sonames: the unversioned .so symlinks above only exist
+        # with the -devel packages installed; minimal systems ship only e.g.
+        # libcrypto.so.3, and find_library() needs ldconfig, which containers
+        # may lack.
+        libdir.append('libcrypto.so.3')
+        libdir.append('libssl.so.3')
+        libdir.append('libcrypto.so.1.1')
+        libdir.append('libssl.so.1.1')
         libdir.append('libcrypto.so.1.0.0')
         libdir.append('libssl.so.1.0.0')
     if 'linux' in sys.platform or 'darwin' in sys.platform \
