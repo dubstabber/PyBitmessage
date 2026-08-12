@@ -101,19 +101,27 @@ class Socks4aConnection(Socks4a):
                     socket.gethostbyname(self.destination[0]))
                 self.append_write_buf(self.ipaddr)
         if self._auth:
-            self.append_write_buf(self._auth[0])
+            self.append_write_buf(self._encoded_auth())
         self.append_write_buf(chr(0x00).encode())
         if rmtrslv:
-            self.append_write_buf(self.destination[0] + chr(0x00).encode())
+            host = self.destination[0]
+            if isinstance(host, str):
+                host = host.encode('idna')
+            self.append_write_buf(host + chr(0x00).encode())
         self.set_state("pre_connect", length=0, expectBytes=8)
         return True
+
+    def _encoded_auth(self):
+        """The SOCKS4 userid field must be bytes on the wire."""
+        userid = self._auth[0]
+        return userid.encode('utf-8') if isinstance(userid, str) else userid
 
     def state_pre_connect(self):
         """Tell SOCKS4a to initiate a connection"""
         try:
             return Socks4a.state_pre_connect(self)
         except Socks4aError as e:
-            self.close_reason = e.message
+            self.close_reason = str(e)
             self.set_state("close")
 
 
@@ -131,9 +139,13 @@ class Socks4aResolver(Socks4a):
             struct.pack('>BBH', 0x04, 0xF0, self.destination[1]))
         self.append_write_buf(struct.pack("BBBB", 0x00, 0x00, 0x00, 0x01))
         if self._auth:
-            self.append_write_buf(self._auth[0])
+            userid = self._auth[0]
+            self.append_write_buf(
+                userid.encode('utf-8') if isinstance(userid, str) else userid)
         self.append_write_buf(chr(0x00).encode())
-        self.append_write_buf(self.host + chr(0x00).encode())
+        host = self.host.encode('idna') \
+            if isinstance(self.host, str) else self.host
+        self.append_write_buf(host + chr(0x00).encode())
         self.set_state("pre_connect", length=0, expectBytes=8)
         return True
 

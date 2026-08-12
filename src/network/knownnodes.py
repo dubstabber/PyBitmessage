@@ -7,7 +7,6 @@ Manipulations with knownNodes dictionary.
 import json
 import logging
 import os
-import pickle  # nosec B403
 import threading
 import time
 try:
@@ -94,20 +93,6 @@ def json_deserialize_knownnodes(source):
             knownNodesActual = True
 
 
-def pickle_deserialize_old_knownnodes(source):
-    """
-    Unpickle source and reorganize knownnodes dict if it has old format
-    the old format was {Peer:lastseen, ...}
-    the new format is {Peer:{"lastseen":i, "rating":f}}
-    """
-    global knownNodes
-    knownNodes = pickle.load(source)  # nosec B301
-    for stream in knownNodes.keys():
-        for node, params in knownNodes[stream].items():
-            if isinstance(params, (float, int)):
-                addKnownNode(stream, node, params)
-
-
 def saveKnownNodes(dirName=None):
     """Save knownnodes to filesystem"""
     if dirName is None:
@@ -175,12 +160,12 @@ def readKnownNodes():
     try:
         with open(state.appdata + 'knownnodes.dat', 'rb') as source:
             with knownNodesLock:
-                try:
-                    json_deserialize_knownnodes(source)
-                except ValueError:
-                    source.seek(0)
-                    pickle_deserialize_old_knownnodes(source)
-    except (IOError, OSError, KeyError, EOFError):
+                json_deserialize_knownnodes(source)
+    except (IOError, OSError, KeyError, EOFError, ValueError):
+        # A ValueError here means the file is not JSON. The historical
+        # fallback unpickled it -- a local-file RCE gadget (a crafted
+        # knownnodes.dat runs arbitrary code at boot). Legacy py2-era
+        # files are simply rebuilt from the default nodes instead.
         logger.debug(
             'Failed to read nodes from knownnodes.dat', exc_info=True)
         createDefaultKnownNodes()
@@ -231,9 +216,12 @@ def trimKnownNodes(recAddrStream=1):
             config.safeGetInt("knownnodes", "maxnodes"):
         return
     with knownNodesLock:
+        # Sort the Peer keys by their value's lastseen. The old code
+        # indexed the Peer namedtuple itself with the string 'lastseen'
+        # (x['lastseen']), a TypeError the moment maxnodes was exceeded.
         oldestList = sorted(
             knownNodes[recAddrStream],
-            key=lambda x: x['lastseen']
+            key=lambda peer: knownNodes[recAddrStream][peer]['lastseen']
         )[:knownNodesTrimAmount]
         for oldest in oldestList:
             del knownNodes[recAddrStream][oldest]

@@ -95,6 +95,9 @@ class Router:  # pylint: disable=old-style-class
 
         self.address = address
 
+        # recvfrom returns bytes; the SSDP response is ASCII/latin-1 text.
+        if isinstance(ssdpResponse, (bytes, bytearray)):
+            ssdpResponse = bytes(ssdpResponse).decode('utf-8', 'replace')
         row = ssdpResponse.split('\r\n')
         header = {}
         for i in range(1, len(row)):
@@ -320,7 +323,11 @@ class uPnPThread(StoppableThread):
 
         try:
             logger.debug("Sending UPnP query")
-            self.sock.sendto(ssdpRequest, (uPnPThread.SSDP_ADDR, uPnPThread.SSDP_PORT))
+            # sendto needs bytes on py3; a str raised TypeError swallowed
+            # by the bare except, so discovery silently never happened.
+            self.sock.sendto(
+                ssdpRequest.encode('ascii'),
+                (uPnPThread.SSDP_ADDR, uPnPThread.SSDP_PORT))
         except:  # noqa:E722
             logger.exception("UPnP send query failed")
 

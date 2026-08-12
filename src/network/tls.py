@@ -5,7 +5,6 @@ import logging
 import os
 import socket
 import ssl
-import sys
 
 import network.asyncore_pollchoose as asyncore
 import paths
@@ -15,20 +14,6 @@ from network import receiveDataQueue
 logger = logging.getLogger('default')
 
 _DISCONNECTED_SSL = frozenset((ssl.SSL_ERROR_EOF,))
-
-if sys.version_info >= (2, 7, 13):
-    # this means TLSv1 or higher
-    # in the future change to
-    # ssl.PROTOCOL_TLS1.2
-    sslProtocolVersion = ssl.PROTOCOL_TLS  # pylint: disable=no-member
-elif sys.version_info >= (2, 7, 9):
-    # this means any SSL/TLS.
-    # SSLv2 and 3 are excluded with an option after context is created
-    sslProtocolVersion = ssl.PROTOCOL_SSLv23
-else:
-    # this means TLSv1, there is no way to set "TLSv1 or higher"
-    # or "TLSv1.2" in < 2.7.9
-    sslProtocolVersion = ssl.PROTOCOL_TLSv1
 
 
 # ciphers
@@ -64,33 +49,34 @@ class TLSDispatcher(AdvancedDispatcher):
         """Prepare sockets for TLS handshake"""
         self.isSSL = True
         self.tlsStarted = True
-        # Once the connection has been established,
-        # it's safe to wrap the socket.
-        if sys.version_info >= (2, 7, 9):
-            context = ssl.create_default_context(
-                purpose=ssl.Purpose.SERVER_AUTH
-                if self.server_side else ssl.Purpose.CLIENT_AUTH)
-            context.set_ciphers(self.ciphers)
-            context.set_ecdh_curve("secp256k1")
-            context.check_hostname = False
-            context.verify_mode = ssl.CERT_NONE
-            # AECDH-AES256-SHA is TLS 1.2 only; cap at TLS 1.2 to
-            # prevent OpenSSL 3.x from attempting TLS 1.3 with
-            # incompatible groups (secp256k1 not valid for TLS 1.3)
-            context.options = ssl.OP_ALL | ssl.OP_NO_SSLv2 |\
-                ssl.OP_NO_SSLv3 | ssl.OP_SINGLE_ECDH_USE |\
-                ssl.OP_CIPHER_SERVER_PREFERENCE
-            if hasattr(ssl, 'OP_NO_TLSv1_3'):
-                context.options |= ssl.OP_NO_TLSv1_3  # pylint: disable=no-member
-            self.sslSocket = context.wrap_socket(
-                self.socket, server_side=self.server_side,
-                do_handshake_on_connect=False)
-        else:
-            self.sslSocket = ssl.wrap_socket(
-                self.socket, server_side=self.server_side,
-                ssl_version=sslProtocolVersion,
-                certfile=self.certfile, keyfile=self.keyfile,
-                ciphers=self.ciphers, do_handshake_on_connect=False)
+        # Once the connection has been established, it's safe to wrap the
+        # socket.
+        #
+        # Purpose is the side we are AUTHENTICATING, which is the opposite
+        # of our own side: a server authenticates clients (CLIENT_AUTH ->
+        # PROTOCOL_TLS_SERVER), a client authenticates servers
+        # (SERVER_AUTH -> PROTOCOL_TLS_CLIENT). The previous code had
+        # these swapped, which on Python >= 3.10 -- where
+        # create_default_context returns side-locked contexts -- made
+        # every NODE_SSL connection fail at wrap_socket with
+        # "Cannot create a client socket with a PROTOCOL_TLS_SERVER
+        # context".
+        context = ssl.create_default_context(
+            purpose=ssl.Purpose.CLIENT_AUTH
+            if self.server_side else ssl.Purpose.SERVER_AUTH)
+        context.set_ciphers(self.ciphers)
+        context.set_ecdh_curve("secp256k1")
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        # AECDH-AES256-SHA is an anonymous TLS 1.2 suite; pin the version
+        # so OpenSSL 3.x does not attempt TLS 1.3 (whose groups exclude
+        # secp256k1 and which has no anonymous cipher). minimum/maximum
+        # _version survives the fact that anon suites need OP_ALL kept.
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.maximum_version = ssl.TLSVersion.TLSv1_2
+        self.sslSocket = context.wrap_socket(
+            self.socket, server_side=self.server_side,
+            do_handshake_on_connect=False)
         self.sslSocket.setblocking(0)
         self.want_read = self.want_write = True
         self.set_state("tls_handshake")
@@ -211,17 +197,11 @@ class TLSDispatcher(AdvancedDispatcher):
             else:
                 raise
         else:
-            if sys.version_info >= (2, 7, 9):
-                self.tlsVersion = self.sslSocket.version()
-                logger.debug(
-                    '%s:%i: TLS handshake success, TLS protocol version: %s',
-                    self.destination.host, self.destination.port,
-                    self.tlsVersion)
-            else:
-                self.tlsVersion = "TLSv1"
-                logger.debug(
-                    '%s:%i: TLS handshake success',
-                    self.destination.host, self.destination.port)
+            self.tlsVersion = self.sslSocket.version()
+            logger.debug(
+                '%s:%i: TLS handshake success, TLS protocol version: %s',
+                self.destination.host, self.destination.port,
+                self.tlsVersion)
             # Reset stale close_reason from WANT_READ/WANT_WRITE cycles
             self.close_reason = None
             # The handshake has completed, so remove this channel and...

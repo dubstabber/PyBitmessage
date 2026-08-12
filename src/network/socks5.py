@@ -66,11 +66,14 @@ class Socks5(Proxy):
             # no auth required
             self.set_state("auth_done", length=2)
         elif ret[1] == 2:
-            # username/password
+            # username/password (encode the config str credentials to bytes)
+            username = self._auth[0].encode('utf-8') \
+                if isinstance(self._auth[0], str) else self._auth[0]
+            password = self._auth[1].encode('utf-8') \
+                if isinstance(self._auth[1], str) else self._auth[1]
             self.append_write_buf(
-                struct.pack(
-                    'BB', 1, len(self._auth[0])) + self._auth[0] + struct.pack(
-                        'B', len(self._auth[1])) + self._auth[1])
+                struct.pack('BB', 1, len(username)) + username
+                + struct.pack('B', len(password)) + password)
             self.set_state("auth_needed", length=2, expectBytes=2)
         else:
             if ret[1] == 0xff:
@@ -175,10 +178,14 @@ class Socks5Connection(Socks5):
         except socket.error:  # may be IPv6!
             # Well it's not an IP number,  so it's probably a DNS name.
             if self._remote_dns:
-                # Resolve remotely
+                # Resolve remotely (the hostname, e.g. an .onion, must be
+                # sent as bytes -- this is the whole Tor connect path)
                 self.ipaddr = None
-                self.append_write_buf(chr(0x03).encode() + chr(
-                    len(self.destination[0])).encode() + self.destination[0])
+                host = self.destination[0]
+                if isinstance(host, str):
+                    host = host.encode('idna')
+                self.append_write_buf(
+                    chr(0x03).encode() + chr(len(host)).encode() + host)
             else:
                 # Resolve locally
                 self.ipaddr = socket.inet_aton(
@@ -193,7 +200,7 @@ class Socks5Connection(Socks5):
         try:
             return Socks5.state_pre_connect(self)
         except Socks5Error as e:
-            self.close_reason = e.message
+            self.close_reason = str(e)
             self.set_state("close")
 
 
@@ -208,8 +215,10 @@ class Socks5Resolver(Socks5):
         """Perform resolving"""
         # Now we can request the actual connection
         self.append_write_buf(struct.pack('BBB', 0x05, 0xF0, 0x00))
-        self.append_write_buf(chr(0x03).encode() + chr(
-            len(self.host)).encode() + str(self.host))
+        host = self.host.encode('idna') \
+            if isinstance(self.host, str) else self.host
+        self.append_write_buf(
+            chr(0x03).encode() + chr(len(host)).encode() + host)
         self.append_write_buf(struct.pack(">H", self.port))
         self.set_state("pre_connect", length=0, expectBytes=4)
         return True
