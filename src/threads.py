@@ -21,23 +21,14 @@ from class_singleCleaner import singleCleaner
 from class_singleWorker import singleWorker
 from class_sqlThread import sqlThread
 
-try:
-    import prctl
-except ImportError:
-    def set_thread_name(name):
-        """Set a name for the thread for python internal use."""
-        threading.current_thread().name = name
-else:
-    def set_thread_name(name):
-        """Set the thread name for external use (visible from the OS)."""
-        prctl.set_name(name)
+def set_thread_name(name):
+    """Set the thread name (OS-visible since Python 3.14).
 
-    def _thread_name_hack(self):
-        set_thread_name(self.name)
-        threading.Thread.__bootstrap_original__(self)
-    # pylint: disable=protected-access
-    threading.Thread.__bootstrap_original__ = threading.Thread._Thread__bootstrap
-    threading.Thread._Thread__bootstrap = _thread_name_hack
+    Python 3.14 propagates ``Thread.name`` to the OS thread name both at
+    thread start and on assignment (gh-59705), which is everything the
+    optional ``python_prctl`` dependency used to provide.
+    """
+    threading.current_thread().name = name
 
 
 printLock = threading.Lock()
