@@ -23,7 +23,7 @@ def doCleanShutdown():
 
     objectProcessorQueue.put(('checkShutdownVariable', 'no data'))
     for thread in threading.enumerate():
-        if thread.isAlive() and isinstance(thread, StoppableThread):
+        if thread.is_alive() and isinstance(thread, StoppableThread):
             thread.stopThread()
 
     UISignalQueue.put((
@@ -55,7 +55,7 @@ def doCleanShutdown():
 
     for thread in threading.enumerate():
         if (
-                thread is not threading.currentThread()
+                thread is not threading.current_thread()
                 and isinstance(thread, StoppableThread)
                 and thread.name != 'SQL'
         ):
