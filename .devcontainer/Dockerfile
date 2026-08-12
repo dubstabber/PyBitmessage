@@ -30,7 +30,9 @@ RUN DEBIAN_FRONTEND=noninteractive apt-get install -y \
 
 RUN apt-add-repository ppa:deadsnakes/ppa
 
-RUN pip install 'tox<4' 'virtualenv<20.22.0'
+# the project environment itself is created by postCreateCommand.sh
+# (uv sync --group dev); tox was retired with the py2 build tooling
+RUN pip install uv
 
 RUN groupadd --gid $USER_GID $USERNAME \
     && useradd --uid $USER_UID --gid $USER_GID -m $USERNAME \

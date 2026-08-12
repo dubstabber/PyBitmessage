@@ -92,11 +92,15 @@ class Main(object):
         adjustHalfOpenConnectionsLimit()
 
         daemon = config.safeGetBoolean('bitmessagesettings', 'daemon')
+        # run the daemon without detaching: for containers and for
+        # process supervisors that expect the service to stay in the
+        # foreground (and that deliver SIGTERM to it directly)
+        foreground = False
 
         try:
             opts, _ = getopt.getopt(
-                sys.argv[1:], "hcdt",
-                ["help", "curses", "daemon", "test"])
+                sys.argv[1:], "hcdft",
+                ["help", "curses", "daemon", "foreground", "test"])
 
         except getopt.GetoptError:
             self.usage()
@@ -108,6 +112,9 @@ class Main(object):
                 sys.exit()
             elif opt in ("-d", "--daemon"):
                 daemon = True
+            elif opt in ("-f", "--foreground"):
+                daemon = True
+                foreground = True
             elif opt in ("-c", "--curses"):
                 state.curses = True
             elif opt in ("-t", "--test"):
@@ -149,12 +156,18 @@ class Main(object):
                 ' \'-c\' as a commandline argument.'
             )
         # is the application already running?  If yes then exit.
-        state.thisapp = singleinstance("", daemon)
+        # Without the double fork there is no parent holding the lock, so
+        # the foreground process takes it directly (and its cleanup then
+        # removes the lockfile rather than leaving it to a child).
+        state.thisapp = singleinstance("", daemon and not foreground)
 
-        if daemon:
+        if daemon and not foreground:
             with printLock:
                 print('Running as a daemon. Send TERM signal to end.')
             self.daemonize()
+        elif foreground:
+            with printLock:
+                print('Running in the foreground. Send TERM signal to end.')
 
         self.setSignalHandler()
 
@@ -347,6 +360,8 @@ Options:
   -h, --help            show this help message and exit
   -c, --curses          use curses (text mode) interface
   -d, --daemon          run in daemon (background) mode
+  -f, --foreground      run the daemon without detaching (containers,
+                        process supervisors)
   -t, --test            dryrun, make testing
 
 All parameters are optional.

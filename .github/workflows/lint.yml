@@ -11,10 +11,15 @@ on:
 # out as a regular file nothing was ever linted. These jobs scan src/
 # directly and are blocking (except pylint, advisory as before).
 # flake8/pycodestyle read setup.cfg; pylint reads pyproject.toml.
+#
+# The tools come from the locked dev group rather than `uvx` (which
+# resolves latest-from-PyPI at run time): a new bandit check or a new
+# default pycodestyle code would otherwise turn a blocking gate red with
+# no change to this repository. Bumps happen through `uv lock`.
 
 jobs:
   lint:
-    name: "${{ matrix.linter }} / python 3"
+    name: "${{ matrix.linter }} / python 3.14"
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -22,25 +27,37 @@ jobs:
         include:
           - linter: flake8-errors
             command: >-
-              uvx flake8 src --count --select=E9,F63,F7,F82
+              uv run flake8 src --count --select=E9,F63,F7,F82
               --show-source --statistics
           - linter: flake8
-            command: uvx flake8 src --count --statistics
+            command: uv run flake8 src --count --statistics
           - linter: pycodestyle
-            command: uvx pycodestyle src
+            command: uv run pycodestyle src
           - linter: bandit
             command: >-
-              uvx bandit -r -q -s B101,B411,B413,B608
+              uv run bandit -r -q -s B101,B411,B413,B608
               -x '*/bitmessagecurses/*,*/bitmessageqt/*,*/tests/*' src
           - linter: pylint
-            command: uvx pylint --exit-zero src
+            command: uv run pylint --exit-zero src
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Install system dependencies
+        # uv sync builds the bitmsghash extension
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-suggests --no-install-recommends \
+            build-essential libssl-dev
+
       - name: Install uv
         uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync environment from the lockfile
+        run: uv sync --frozen --group dev
 
       - name: Run ${{ matrix.linter }}
         run: ${{ matrix.command }}

@@ -2,7 +2,7 @@
 
 FROM python:3.14-slim-bookworm AS builder
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /usr/local/bin/uv
 
 # C++ toolchain + OpenSSL headers for the bitmsghash PoW extension
 RUN apt-get update && apt-get install -yq \
@@ -43,4 +43,7 @@ RUN pybitmessage -t \
     && rm -f knownnodes.dat messages.dat debug.log singleton.lock
 
 ENTRYPOINT ["launcher.sh"]
-CMD ["-d"]
+# -f, not -d: detaching would leave the fork grandfather as PID 1, where
+# a default-disposition SIGTERM is ignored by the kernel, so `docker stop`
+# could only ever SIGKILL the container and no clean shutdown ran.
+CMD ["-f"]

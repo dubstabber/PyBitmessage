@@ -7,12 +7,13 @@
 
 ### Documentation
 
-Use `tox -e py27-doc` to build a local copy of the documentation.
+Use `uv run --extra docs sphinx-build docs docs/_build` to build a local copy
+of the documentation.
 
 ### Tests
 
 - If there has been a change to the code, there's a good possibility there should be a corresponding change to the tests
-- To run tests locally use `tox` or `./run-tests-in-docker.sh`
+- To run tests locally use `uv sync --group dev` and then `uv run pytest tests/`
 
 ## Translations
 

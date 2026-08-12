@@ -12,7 +12,6 @@
                 "ms-python.python",
                 "ms-vsliveshare.vsliveshare",
                 "nwgh.bandit",
-                "the-compiler.python-tox",
                 "vscode-icons-team.vscode-icons"
             ],
             "settings": {

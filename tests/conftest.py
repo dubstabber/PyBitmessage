@@ -79,6 +79,10 @@ def pytest_configure(config):
         "markers",
         "network: exercises the networking / wire-protocol stack.",
     )
+    config.addinivalue_line(
+        "markers",
+        "slow: starts a real daemon process; deselect with -m 'not slow'.",
+    )
 
 
 def imports(module_name):

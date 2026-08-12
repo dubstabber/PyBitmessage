@@ -1,8 +1,11 @@
+.git
+.venv
 bin
 build
 dist
 __pycache__
 .buildozer
+.pytest_cache
 .tox
 mprofile_*
 **.so
