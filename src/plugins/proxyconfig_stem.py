@@ -138,8 +138,13 @@ def connect_plugin(config):
         onionhostname = config.safeGet('bitmessagesettings', 'onionhostname')
         onionkey = config.safeGet(onionhostname, 'privsigningkey')
         if onionhostname and not onionkey:
-            logwrite('The hidden service found in config ): %s' %
-                     onionhostname)
+            # Without the key that address cannot be recreated, so tor
+            # will publish a *different* service. Forget the old name
+            # rather than keep advertising an address nothing answers on.
+            logwrite(
+                'No key for the hidden service in config (%s),'
+                ' a new address will be created' % onionhostname)
+            onionhostname = None
         onionkeytype = config.safeGet(onionhostname, 'keytype')
 
         try:
@@ -164,17 +169,15 @@ def connect_plugin(config):
 
         if not onionkey:
             logwrite('Started hidden service %s.onion' % response.service_id)
-            # only save new service keys
-            # if onionhostname was not set previously
-            if not onionhostname:
-                onionhostname = response.service_id + '.onion'
-                config.set(
-                    'bitmessagesettings', 'onionhostname', onionhostname)
+            # a newly created service: record what we are actually
+            # running, so the address we advertise is the one that
+            # answers and so it survives a restart
+            onionhostname = response.service_id + '.onion'
+            config.set('bitmessagesettings', 'onionhostname', onionhostname)
+            if not config.has_section(onionhostname):
                 config.add_section(onionhostname)
-                config.set(
-                    onionhostname, 'privsigningkey', response.private_key)
-                config.set(
-                    onionhostname, 'keytype', response.private_key_type)
-                config.save()
+            config.set(onionhostname, 'privsigningkey', response.private_key)
+            config.set(onionhostname, 'keytype', response.private_key_type)
+            config.save()
 
     return True
