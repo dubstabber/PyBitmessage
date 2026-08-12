@@ -112,6 +112,20 @@ def test_get_target_returns_exact_int():
     assert isinstance(target, int)
 
 
+def test_get_target_floors_float_ttl():
+    """
+    Production callers pass float TTLs (``2.5 * 24 * 60 * 60``,
+    ``expiresTime - time.time() + 300``). The int guarantee must hold for
+    them too: the TTL is floored, which can only make the sender's target
+    marginally larger -- never above the network's acceptance boundary.
+    """
+    assert proofofwork.getTarget(1000, 216000.0, 1000, 1000) == \
+        proofofwork.getTarget(1000, 216000, 1000, 1000)
+    assert isinstance(proofofwork.getTarget(1000, 216000.0, 1000, 1000), int)
+    assert proofofwork.getTarget(1000, 3600.9, 1000, 1000) == \
+        proofofwork.getTarget(1000, 3600, 1000, 1000)
+
+
 @pytest.mark.parametrize(
     "data_len, ttl, ntpb, extra, eff_ttl, py2_target", PROTOCOL_CHECK_VECTORS)
 def test_is_proof_of_work_sufficient_boundary_matches_python2(
@@ -126,6 +140,7 @@ def test_is_proof_of_work_sufficient_boundary_matches_python2(
     with the floored integer target; a stricter float target silently drops
     objects the rest of the network accepts.)
     """
+    assert eff_ttl == max(ttl, 300)  # the clamp the vector encodes
     recv_time = 10 ** 9
     expiry = recv_time + ttl
     data = b"\x00" * 8 + pack(">Q", expiry) + b"\x00" * (data_len - 16)

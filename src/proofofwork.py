@@ -336,6 +336,11 @@ def run(target, initialHash):
 
 def getTarget(payloadLength, ttl, nonceTrialsPerByte, payloadLengthExtraBytes):
     """Get PoW target for given length, ttl and difficulty params"""
+    # Some callers pass a float TTL (e.g. 2.5 days); floor it so the
+    # result below is guaranteed to be an exact int. This can only make
+    # the sender's target very slightly larger (never above the
+    # network's integer acceptance boundary).
+    ttl = int(ttl)
     # Integer floor division, matching the Python 2 semantics of this
     # formula exactly: the network's PoW acceptance boundary is defined
     # by the floored integer target, and a float here both drifts from
