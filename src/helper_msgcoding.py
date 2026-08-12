@@ -11,11 +11,13 @@ from tr import _translate
 
 try:
     import msgpack
-except ImportError:
-    try:
-        import umsgpack as msgpack
-    except ImportError:
-        import fallback.umsgpack.umsgpack as msgpack
+except ImportError as err:
+    raise ImportError(
+        "PyBitmessage requires the 'msgpack' package for message"
+        " encoding (the vendored umsgpack fallback was removed)."
+        " Install it with your package manager, `pip install msgpack`"
+        " or `uv sync`."
+    ) from err
 
 BITMESSAGE_ENCODING_IGNORE = 0
 BITMESSAGE_ENCODING_TRIVIAL = 1
@@ -123,15 +125,11 @@ class MsgDecode(object):
             raise DecompressionSizeException(len(tmp))
 
         try:
-            try:
-                # Decode msgpack strings with replacement characters so a
-                # peer sending invalid UTF-8 cannot crash the unpacker
-                # (py2's unpackers returned raw bytes and the values were
-                # decoded with 'replace' later).
-                tmp = msgpack.loads(tmp, unicode_errors='replace')
-            except TypeError:
-                # fallback unpackers without the unicode_errors keyword
-                tmp = msgpack.loads(tmp)
+            # Decode msgpack strings with replacement characters so a
+            # peer sending invalid UTF-8 cannot crash the unpacker
+            # (py2's unpackers returned raw bytes and the values were
+            # decoded with 'replace' later).
+            tmp = msgpack.loads(tmp, unicode_errors='replace')
         # pylint: disable=no-member
         except (msgpack.exceptions.UnpackException,
                 msgpack.exceptions.ExtraData,
