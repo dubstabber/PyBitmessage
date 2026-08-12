@@ -119,9 +119,55 @@ binds a non-loopback address; `keys.dat` written 0600 with the umask restored
 test asserts 0600 on a freshly created `keys.dat`.
 </details>
 
+**4.8 Work through the API sweep backlog (new).** A 15-agent sweep drove all
+51 API methods against live daemons: 58 methods verified working, 10 defects
+confirmed and fixed (see the commits), and **31 further findings** recorded
+that are worth fixing in roughly this order. They are all reproducible with
+the harness pattern in `tests/regression/test_api_hardening.py`.
+
+*Node-damaging or hangs:* `joinChan` with a v2 address never returns and the
+daemon stops answering entirely; `getAllInboxMessages` blocked ~12 minutes on
+an inbox row whose msgid is TEXT rather than BLOB; `disseminatePubkey` inserts
+objects with a wrong stream number (161) and PoW the network rejects, and
+accepts empty/1-byte payloads it then announces.
+
+*Round-trip breaks:* ids from `getAllInboxMessageIds` are not accepted by
+`getInboxMessageById`/`trashMessage` (hex of a str vs a blob), so trashing
+silently does nothing.
+
+*Contract and validation:* the wrong-arity handler is dead code under the
+legacy variant (`func.__code__` inspects the json wrapper, whose
+`co_argcount` is 0), and the two variants disagree; `deleteAddress` and
+`deleteSubscription` report success for addresses they never had;
+`leaveChan` always reports "not a chan address" for unknown addresses;
+`createDeterministicAddresses` raises a raw `TypeError` on a str count, and
+`createRandomAddress` turns a str difficulty into `noncetrialsperbyte =
+2222222222` (string repetition); `getInboxMessageById` returning `None`
+becomes an xmlrpc marshalling error because the server is built without
+`allow_none`; several handlers leak raw py3 `TypeError` text as
+"Unexpected API Failure" instead of the documented error 28.
+
+*Not covered by tests:* `src/tests/test_api.py` still self-skips with
+"Module is not ported to python3", which is why none of this was caught —
+fold it into 4.3.
+
+<details><summary>Full finding list</summary>
+The complete sweep output (with exact calls and responses) is in the workflow
+result; the highlights above are ordered by severity. Nothing in this list is
+a regression introduced by the port except where noted — most are upstream
+defects that only became visible once the API could be driven at all.
+</details>
+
 **4.2 Drop `six` and every PY2 branch** (38 files; heaviest is
 `six.moves.queue` in 14 files). Mechanical, so it lands as its own reviewable
-commit series after 4.1.
+commit series. Most of it is a whole-line import rewrite
+(`six.moves.queue` → `queue`, `six.moves.configparser` → `configparser`,
+`six.moves.reprlib` → `reprlib`, the urllib/http/xmlrpc moves, `range`), but
+four things need a human: `six.iteritems`/`itervalues` calls that span lines
+(`api.py`, `bitmessageqt/`), the `@six.add_metaclass` decorator on
+`APIError`, the two `six.PY2` branches in `l10n.py`, and the
+`six.assertRegex(self, ...)` shims in `src/tests/`. A naive regex pass gets
+the first group right and quietly corrupts the rest — do the four by hand.
 *Acceptance:* `grep -rn "six\|PY2" src/` is empty except in comments; suite
 green; daemon boots.
 
