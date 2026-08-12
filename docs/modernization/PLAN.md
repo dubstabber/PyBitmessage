@@ -43,7 +43,7 @@
 
 Phases 0 (boot), 1 (crypto/PoW), 2 (wire/TLS/codec) and 3 (dependencies,
 packaging, uv) are complete and committed. Phase 4 is underway: 4.1, 4.5, 4.6
-and 4.7 are done. Regression suite: **352 passed, 1 xfailed** (plus 5 opt-in
+and 4.7 are done. Regression suite: **377 passed, 1 xfailed** (plus 5 opt-in
 Tor tests and 2 slow daemon tests) on Python 3.14.6 / OpenSSL 3.5.7.
 
 **The headline result: a full message round trip between two separate nodes
@@ -73,7 +73,7 @@ were removed in 3.12. It is a config-gated optional feature.
 
 ```bash
 uv sync --group dev                 # environment from uv.lock (+ --extra json)
-uv run pytest tests/                # regression suite (352 passed, 1 xfailed)
+uv run pytest tests/                # regression suite (377 passed, 1 xfailed)
 uv run pytest tests/ -m 'not slow'  # skip the tests that start a real daemon
 PYBITMESSAGE_TEST_TOR=1 uv run pytest tests/ -m tor   # needs tor + the tor extra
 uv run python checkdeps.py          # dependency + C++ toolchain check
@@ -119,44 +119,32 @@ binds a non-loopback address; `keys.dat` written 0600 with the umask restored
 test asserts 0600 on a freshly created `keys.dat`.
 </details>
 
-**4.8 Work through the API sweep backlog (new).** A 15-agent sweep drove all
-51 API methods against live daemons: 58 methods verified working, 10 defects
-confirmed and fixed (see the commits), and **31 further findings** recorded
-that are worth fixing in roughly this order. They are all reproducible with
-the harness pattern in `tests/regression/test_api_hardening.py`.
+**4.8 API sweep backlog.** *Mostly done.* A 15-agent sweep drove all 51 API
+methods against live daemons (58 verified working, 10 defects confirmed). Fixed
+since, each verified against a running node: the `%`-in-a-label brick and the
+`;` truncation (both in the config parser), `enabled = 2`, the blacklist
+re-add crash, the address-book filter, `setBlackWhitelistKind` never
+persisting, `sendMessage` not validating its recipient, bytes reprs on the read
+path, the `joinChan` hang that took the whole API down, msgids that would not
+round-trip (so `trashMessage` silently did nothing), `disseminatePubkey`
+producing objects the network rejects, the wrong-arity handler, unreachable
+error 13 in `deleteAddress`/`leaveChan`, string numeric parameters, and `None`
+being unmarshallable under XML-RPC.
 
-*Node-damaging or hangs:* `joinChan` with a v2 address never returns and the
-daemon stops answering entirely; `getAllInboxMessages` blocked ~12 minutes on
-an inbox row whose msgid is TEXT rather than BLOB; `disseminatePubkey` inserts
-objects with a wrong stream number (161) and PoW the network rejects, and
-accepts empty/1-byte payloads it then announces.
+Still open from that sweep, in rough order:
 
-*Round-trip breaks:* ids from `getAllInboxMessageIds` are not accepted by
-`getInboxMessageById`/`trashMessage` (hex of a str vs a blob), so trashing
-silently does nothing.
-
-*Contract and validation:* the wrong-arity handler is dead code under the
-legacy variant (`func.__code__` inspects the json wrapper, whose
-`co_argcount` is 0), and the two variants disagree; `deleteAddress` and
-`deleteSubscription` report success for addresses they never had;
-`leaveChan` always reports "not a chan address" for unknown addresses;
-`createDeterministicAddresses` raises a raw `TypeError` on a str count, and
-`createRandomAddress` turns a str difficulty into `noncetrialsperbyte =
-2222222222` (string repetition); `getInboxMessageById` returning `None`
-becomes an xmlrpc marshalling error because the server is built without
-`allow_none`; several handlers leak raw py3 `TypeError` text as
-"Unexpected API Failure" instead of the documented error 28.
-
-*Not covered by tests:* `src/tests/test_api.py` still self-skips with
-"Module is not ported to python3", which is why none of this was caught —
-fold it into 4.3.
-
-<details><summary>Full finding list</summary>
-The complete sweep output (with exact calls and responses) is in the workflow
-result; the highlights above are ordered by severity. Nothing in this list is
-a regression introduced by the port except where noted — most are upstream
-defects that only became visible once the API could be driven at all.
-</details>
+* `disseminatePreEncryptedMsg` does no length or expiry sanity check: a
+  long-expired object completes "PoW" instantly, is reported with a fresh
+  inventory hash, and is then dropped.
+* `deleteSubscription` accepts a malformed address and reports success, unlike
+  every sibling.
+* Non-UTF-8 subjects and bodies are accepted on send and come back as the
+  "message is corrupt" placeholder; `addSubscription` rejects them with error
+  17 instead. Decide which contract is right and apply it consistently.
+* Cosmetic, but cross-variant: `add()` returns a str under legacy and a float
+  under xml (the legacy wrapper only passes int/str through untouched); inbox
+  `receivedTime` is a JSON string while sent `lastActionTime` is a number;
+  `statusBar` is a no-op on a daemon with no UI.
 
 **4.2 Drop `six` and every PY2 branch** (38 files; heaviest is
 `six.moves.queue` in 14 files). Mechanical, so it lands as its own reviewable
