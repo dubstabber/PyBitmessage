@@ -40,38 +40,41 @@ When a `known_python3_breakage` test turns **XPASS**, promote it: remove the
 ## Running
 
 ```bash
-# 1. Create an environment (uv recommended)
-uv venv --python 3.14
-uv pip install pycryptodome six msgpack psutil pytest
+# 1. Create the environment from the lockfile (Phase 3: uv + pyproject.toml)
+uv sync --group dev
 
 # 2. Run the suite from the repo root
-pytest tests/                       # uses tests/pytest.ini
-pytest tests/ -v                    # verbose, shows every xfail reason
-pytest tests/ -m crypto             # only crypto tests
-pytest tests/ --cov=src             # with coverage
+uv run pytest tests/                # uses tests/pytest.ini
+uv run pytest tests/ -v             # verbose, shows every xfail reason
+uv run pytest tests/ -m crypto      # only crypto tests
+uv run pytest tests/ --cov=src      # with coverage
 ```
 
-`tests/conftest.py` puts `src/` on `sys.path`, so no install step is required.
+`tests/conftest.py` puts `src/` on `sys.path`, so the suite also runs
+without installing the package (any env with the dev deps will do).
 
 ## Baseline (Python 3.14.6, OpenSSL 3.5.7, 2026-08)
 
 ```
-257 passed, 2 xfailed        # after Phase 2 (wire/TLS/codec sweep) landed
+273 passed, 1 xfailed        # after Phase 3 (dependencies & uv) landed
 ```
 
-The Phase 1 baseline was `187 passed, 2 xfailed` and Phase 0 was
-`111 passed, 2 xfailed`. Phase 1 added the PoW consensus golden vectors,
-the crypto known-answer suites and the failure-mode hardening guards;
-Phase 2 added the wire/codec golden vectors, the network wire-path
-guards, the TLS 1.2 loopback handshake test, the SOCKS/UPnP/knownnodes
-tests and a deterministic message send→receive round-trip (see
-`docs/modernization/phase-1-report.md` and `phase-2-report.md`).
+The Phase 2 baseline was `257 passed, 2 xfailed`, Phase 1 was
+`187 passed, 2 xfailed` and Phase 0 was `111 passed, 2 xfailed`.
+Phase 1 added the PoW consensus golden vectors, the crypto known-answer
+suites and the failure-mode hardening guards; Phase 2 added the
+wire/codec golden vectors, the network wire-path guards, the TLS 1.2
+loopback handshake test, the SOCKS/UPnP/knownnodes tests and a
+deterministic message send→receive round-trip; Phase 3 added the plugin
+loader characterization (importlib.metadata port), the OS thread-naming
+tests (python_prctl drop) and retired the vendored-umsgpack xfail by
+deleting the fallback and making msgpack a hard dependency (see
+`docs/modernization/phase-{1,2,3}-report.md`).
 
 Pre-Phase-0 baseline was `80 passed, 21 xfailed`; the Phase 0 boot fixes
 (`SafeConfigParser` → `ConfigParser`, `distutils` removal, the Py3 exit gate,
 `sqlite3.version`) flipped 20 xfails to XPASS and they were promoted to hard
-regression guards. The 2 remaining xfails are the documented breakages still
-outstanding: `class_smtpServer` (stdlib `asyncore`/`smtpd` removed; config-gated
-optional feature) and the vendored `umsgpack` fallback (`collections.Hashable`,
-removed in 3.10; scheduled for deletion with the dependency cleanup). See
-`docs/modernization/` for the full analysis and remediation roadmap.
+regression guards. The 1 remaining xfail is the documented breakage still
+outstanding: `class_smtpServer` (stdlib `asyncore`/`smtpd` removed;
+config-gated optional feature). See `docs/modernization/` for the full
+analysis and remediation roadmap.
