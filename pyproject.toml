@@ -58,6 +58,9 @@ dev = [
     "pytest",
     "coverage",
     "psutil",       # src/tests/test_api.py, src/tests/test_process.py
+    # uv venvs ship without setuptools, which would make checkdeps.py's
+    # C++ compiler probe skip itself
+    "setuptools>=77",
     "xvfbwrapper; sys_platform == 'linux'",
     "pylint",
     "flake8",

@@ -11,15 +11,17 @@ Limitations:
 """
 
 import os
+import shutil
 import sys
+import tempfile
 from importlib import import_module
 
 try:
     from setuptools.dist import Distribution
     from setuptools.extension import Extension
     from setuptools.command.build_ext import build_ext
-    # distutils.errors.CompileError disappeared with distutils in 3.12
-    from setuptools.errors import CompileError
+    # distutils.errors.* disappeared with distutils in 3.12
+    from setuptools.errors import CompileError, LinkError
     HAVE_SETUPTOOLS = True
 except ImportError:
     HAVE_SETUPTOOLS = False
@@ -31,15 +33,15 @@ try:
 except ImportError:  # Python < 3.11
     tomllib = None
 
+HERE = os.path.abspath(os.path.dirname(__file__))
+
 
 def _load_extras_require():
     """The optional extras live in pyproject.toml now (PEP 621)"""
     if tomllib is None:
         return {}
-    path = os.path.join(os.path.abspath(os.path.dirname(__file__)),
-                        'pyproject.toml')
     try:
-        with open(path, 'rb') as src:
+        with open(os.path.join(HERE, 'pyproject.toml'), 'rb') as src:
             return tomllib.load(src)['project']['optional-dependencies']
     except (OSError, KeyError, tomllib.TOMLDecodeError):
         return {}
@@ -93,14 +95,18 @@ def compilerToPackages():
 
 
 def testCompiler():
-    """Check if compiler can build C PoW library"""
+    """Check if compiler can build C PoW library
+
+    :return: True or False, or None if setuptools is missing and the
+        check could not be performed at all.
+    """
     if not HAVE_SETUPTOOLS:
-        # silent, we can't test without setuptools
-        return True
+        return None
 
     bitmsghash = Extension(
         'bitmsghash',
-        sources=['src/bitmsghash/bitmsghash.cpp'],
+        # absolute: the check must not depend on the working directory
+        sources=[os.path.join(HERE, 'src', 'bitmsghash', 'bitmsghash.cpp')],
         libraries=['pthread', 'crypto'],
     )
 
@@ -108,30 +114,43 @@ def testCompiler():
     dist.ext_modules = [bitmsghash]
     cmd = build_ext(dist)
     cmd.initialize_options()
+    # build in a scratch directory instead of littering the caller's cwd
+    tempdir = tempfile.mkdtemp()
+    cmd.build_lib = os.path.join(tempdir, 'lib')
+    cmd.build_temp = os.path.join(tempdir, 'temp')
     cmd.finalize_options()
     cmd.force = True
     try:
         cmd.run()
-    except CompileError:
+    except (CompileError, LinkError):
         return False
     else:
-        fullPath = os.path.join(cmd.build_lib, cmd.get_ext_filename("bitmsghash"))
-        return os.path.isfile(fullPath)
+        return os.path.isfile(
+            os.path.join(cmd.build_lib, cmd.get_ext_filename("bitmsghash")))
+    finally:
+        shutil.rmtree(tempdir, ignore_errors=True)
 
 
 prereqs = detectPrereqs()
+mandatory = []
 compiler = testCompiler()
 
-if (not compiler or prereqs) and detectOS() in PACKAGE_MANAGER:
+if (compiler is False or prereqs) and detectOS() in PACKAGE_MANAGER:
     print(
         "It looks like you're using %s. "
         "It is highly recommended to use the package manager\n"
         "to install the missing dependencies." % detectOS.result)
 
-if not compiler:
+if compiler is None:
+    print(
+        "Skipped the C++ compiler check: setuptools is not installed, so\n"
+        "there is no way to test building the bitmsghash extension here.")
+elif not compiler:
     print(
         "Building the bitmsghash module failed.\n"
-        "You may be missing a C++ compiler and/or the OpenSSL headers.")
+        "You may be missing a C++ compiler and/or the OpenSSL headers.\n"
+        "PyBitmessage still runs, using the much slower pure-python"
+        " proof of work.")
 
 if prereqs:
     mandatory = [x for x in prereqs if not PACKAGES[x].get("optional")]
@@ -176,12 +195,18 @@ if detectOS.result == "Ubuntu 20":
     print(
         "Qt interface isn't supported in %s" % detectOS.result)
 
-if (not compiler or prereqs) and OPSYS in PACKAGE_MANAGER:
+if (compiler is False or prereqs) and OPSYS in PACKAGE_MANAGER:
     print("You can install the missing dependencies by running, as root:")
-    if not compiler:
+    if compiler is False:
         compilerToPackages()
     prereqToPackages()
-    if prereqs and mandatory:
-        sys.exit(1)
-else:
-    print("All the dependencies satisfied, you can install PyBitmessage")
+
+# The exit status must not depend on whether this OS happens to be in the
+# package-manager catalogue: detectOS() returns None for uncatalogued
+# distros (and 'Windows' is in no table), and those hosts used to be told
+# "All the dependencies satisfied" with status 0 right after listing
+# missing mandatory ones.
+if mandatory:
+    sys.exit(1)
+
+print("All the mandatory dependencies satisfied, you can install PyBitmessage")

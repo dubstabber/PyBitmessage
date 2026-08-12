@@ -9,11 +9,15 @@ import os
 import re
 import sys
 
-# Fail early on interpreters that predate the Python 3 port.
-if not hasattr(sys, 'hexversion') or sys.hexversion < 0x3060000:
+# Fail early on interpreters below the supported floor (kept in sync
+# with requires-python in pyproject.toml). This is the only guard on the
+# no-install path (start.sh -> python3 src/bitmessagemain.py), so it has
+# to match what the code actually uses, e.g. 3.10's
+# importlib.metadata.entry_points(group=...) in plugins/plugin.py.
+if not hasattr(sys, 'hexversion') or sys.hexversion < 0x30A0000:
     sys.exit(
         'Python version: %s\n'
-        'PyBitmessage requires Python 3.6 or greater'
+        'PyBitmessage requires Python 3.10 or greater'
         % sys.version
     )
 
@@ -171,10 +175,19 @@ def try_import(module, log_extra=False):
         logger.error('The %s module is not available.', module)
         if log_extra:
             logger.error(log_extra)
+            # detectOS() returns None for any distro outside OS_RELEASE
+            # (and 'Windows', which no package table covers), so both
+            # lookups have to tolerate a miss - this runs on the
+            # mandatory boot path and a KeyError here would replace the
+            # install hint with a traceback.
             dist = detectOS()
-            logger.error(
-                'On %s, try running "%s %s" as root.',
-                dist, PACKAGE_MANAGER[dist], PACKAGES[module][dist])
+            package = PACKAGES.get(module, {}).get(dist)
+            if package and dist in PACKAGE_MANAGER:
+                logger.error(
+                    'On %s, try running "%s %s" as root.',
+                    dist, PACKAGE_MANAGER[dist], package)
+            else:
+                logger.error('Try running "pip install %s".', module)
         return None
 
 
@@ -431,11 +444,12 @@ def check_dependencies(verbose=False, optional=False):
 
     has_all_dependencies = True
 
-    # Python 3.6 is the required minimum; Python 2 is no longer supported.
+    # Keep in sync with requires-python in pyproject.toml: the floor is
+    # 3.10 (importlib.metadata entry_points(group=...) in plugins).
     logger.info('Python version: %s', sys.version)
-    if sys.hexversion < 0x3060000:
+    if sys.hexversion < 0x30A0000:
         logger.error(
-            'PyBitmessage requires Python 3.6 or greater.'
+            'PyBitmessage requires Python 3.10 or greater.'
             ' Python 3.14 is recommended.')
         has_all_dependencies = False
 
