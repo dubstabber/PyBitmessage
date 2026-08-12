@@ -1,0 +1,50 @@
+name: Tests
+
+on:
+  push:
+    branches: [master, main, v0.6]
+  pull_request:
+    branches: [master, main, v0.6]
+
+jobs:
+  tests:
+    name: "regression suite / python 3.14 / uv"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        # C++ toolchain + OpenSSL headers for the bitmsghash extension.
+        # libcap-dev is no longer needed (python_prctl was dropped:
+        # Python 3.14 names threads natively).
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-suggests --no-install-recommends \
+            build-essential libssl-dev
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync environment from the lockfile
+        # .python-version pins the interpreter to 3.14 (uv-managed build)
+        run: uv sync --frozen --group dev
+
+      - name: Check dependencies
+        run: uv run python checkdeps.py
+
+      - name: Run regression suite
+        run: uv run coverage run -m pytest tests/ -v
+
+      - name: Daemon smoke test (boot and clean shutdown)
+        env:
+          BITMESSAGE_HOME: ${{ runner.temp }}/bmhome
+        run: |
+          mkdir -p "$BITMESSAGE_HOME"
+          uv run python src/bitmessagemain.py -t
+
+      - name: Coverage report
+        run: uv run coverage report

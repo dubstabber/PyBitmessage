@@ -21,6 +21,7 @@ from class_singleCleaner import singleCleaner
 from class_singleWorker import singleWorker
 from class_sqlThread import sqlThread
 
+
 def set_thread_name(name):
     """Set the thread name (OS-visible since Python 3.14).
 

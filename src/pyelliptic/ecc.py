@@ -234,10 +234,10 @@ class ECC(object):
             other_pub_key = OpenSSL.EC_POINT_new(other_group)
 
             if OpenSSL.EC_POINT_set_affine_coordinates(other_group,
-                                                           other_pub_key,
-                                                           other_pub_key_x,
-                                                           other_pub_key_y,
-                                                           0) == 0:
+                                                       other_pub_key,
+                                                       other_pub_key_x,
+                                                       other_pub_key_y,
+                                                       0) == 0:
                 raise Exception(
                     "[OpenSSL] EC_POINT_set_affine_coordinates FAIL ...")
             if OpenSSL.EC_KEY_set_public_key(other_key, other_pub_key) == 0:
@@ -321,9 +321,9 @@ class ECC(object):
             pub_key = OpenSSL.EC_POINT_new(group)
 
             if OpenSSL.EC_POINT_set_affine_coordinates(group, pub_key,
-                                                           pub_key_x,
-                                                           pub_key_y,
-                                                           0) == 0:
+                                                       pub_key_x,
+                                                       pub_key_y,
+                                                       0) == 0:
                 raise Exception(
                     "[OpenSSL] EC_POINT_set_affine_coordinates FAIL ...")
             if OpenSSL.EC_KEY_set_public_key(key, pub_key) == 0:
@@ -379,9 +379,9 @@ class ECC(object):
             pub_key = OpenSSL.EC_POINT_new(group)
 
             if OpenSSL.EC_POINT_set_affine_coordinates(group, pub_key,
-                                                           pub_key_x,
-                                                           pub_key_y,
-                                                           0) == 0:
+                                                       pub_key_x,
+                                                       pub_key_y,
+                                                       0) == 0:
                 raise Exception(
                     "[OpenSSL] EC_POINT_set_affine_coordinates FAIL ...")
             if OpenSSL.EC_KEY_set_public_key(key, pub_key) == 0:
@@ -456,9 +456,9 @@ class ECC(object):
             pub_key = OpenSSL.EC_POINT_new(group)
 
             if OpenSSL.EC_POINT_set_affine_coordinates(group, pub_key,
-                                                           pub_key_x,
-                                                           pub_key_y,
-                                                           0) == 0:
+                                                       pub_key_x,
+                                                       pub_key_y,
+                                                       0) == 0:
                 raise Exception(
                     "[OpenSSL] EC_POINT_set_affine_coordinates FAIL ...")
             if OpenSSL.EC_KEY_set_public_key(key, pub_key) == 0:
