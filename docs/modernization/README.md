@@ -11,9 +11,13 @@ verified by running code on the target interpreter.
 
 ## Start here
 
+**[PLAN.md](PLAN.md)** — the living working plan: goals, current state, the next
+phase's tasks, validation commands, decisions already made, and the traps that
+cost an hour each. **Read this first if you are picking the work up.**
+
 **[00 — Executive Summary](00-executive-summary.md)** — the honest state of the
-codebase, the ten highest risks in one ranked table, a five-phase upgrade
-roadmap, and what to regression-test first. Read this if you read nothing else.
+codebase *as first analyzed*, the ten highest risks in one ranked table, a
+five-phase upgrade roadmap, and what to regression-test first.
 
 ## The one-paragraph version
 
