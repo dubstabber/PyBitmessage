@@ -262,7 +262,8 @@ def cleanupKnownNodes(pool):
         for stream in knownNodes:
             if stream not in pool.streams:
                 continue
-            keys = knownNodes[stream].keys()
+            # take a snapshot: the loop deletes from the dict it iterates
+            keys = list(knownNodes[stream].keys())
             for node in keys:
                 if len(knownNodes[stream]) <= 1:  # leave at least one node
                     if stream == 1:

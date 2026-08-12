@@ -134,7 +134,8 @@ class singleCleaner(StoppableThread):
 
             # discovery tracking
             exp = time.time() - singleCleaner.expireDiscoveredPeers
-            reaper = (k for k, v in state.discoveredPeers.items() if v < exp)
+            # materialize the list: the loop below deletes from the dict
+            reaper = [k for k, v in state.discoveredPeers.items() if v < exp]
             for k in reaper:
                 try:
                     del state.discoveredPeers[k]
