@@ -53,6 +53,33 @@ class Proxy(AdvancedDispatcher):
     _onion_auth = None
     _remote_dns = True
 
+    @staticmethod
+    def _validate_address(address):
+        """Reject anything that is not a usable (host, port) pair"""
+        if (not isinstance(address, tuple) or len(address) < 2
+                or not isinstance(address[0], str)
+                or not isinstance(address[1], int)
+                or isinstance(address[1], bool)):
+            raise ValueError('not a (host, port) pair: %r' % (address,))
+
+    @classmethod
+    def set_proxy(cls, address):
+        """Set the global proxy address, validating it.
+
+        Use this instead of ``Proxy.proxy = ...``: assigning to the class
+        replaces the property *descriptor* with a plain tuple, which
+        skips validation here and for every attribute below it.
+        """
+        Proxy._validate_address(address)
+        Proxy._proxy = address
+
+    @classmethod
+    def set_onion_proxy(cls, address):
+        """Set the onion-only proxy address (``None`` disables it)"""
+        if address is not None:
+            Proxy._validate_address(address)
+        Proxy._onion_proxy = address
+
     @property
     def proxy(self):
         """Return proxy IP and port"""
@@ -61,10 +88,7 @@ class Proxy(AdvancedDispatcher):
     @proxy.setter
     def proxy(self, address):
         """Set proxy IP and port"""
-        if (not isinstance(address, tuple) or len(address) < 2
-                or not isinstance(address[0], str)
-                or not isinstance(address[1], int)):
-            raise ValueError
+        self._validate_address(address)
         self.__class__._proxy = address
 
     @property
@@ -88,12 +112,8 @@ class Proxy(AdvancedDispatcher):
     @onion_proxy.setter
     def onion_proxy(self, address):
         """Set onion proxy address"""
-        if address is not None and (
-            not isinstance(address, tuple) or len(address) < 2
-            or not isinstance(address[0], str)
-            or not isinstance(address[1], int)
-        ):
-            raise ValueError
+        if address is not None:
+            self._validate_address(address)
         self.__class__._onion_proxy = address
 
     @property

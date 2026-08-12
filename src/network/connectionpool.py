@@ -168,10 +168,18 @@ class BMConnectionPool(object):
         """What IP are we supposed to be listening on?"""
         if config.safeGet(
                 "bitmessagesettings", "onionhostname", "").endswith(".onion"):
-            host = config.safeGet(
+            # A hidden service reaches us through the local tor, so the
+            # listener belongs on onionbindip (127.0.0.1 by default).
+            # This used to be overwritten unconditionally by the branch
+            # below, and `sockslisten` is exactly what has to be enabled
+            # to get a hidden service - so every onion node ended up
+            # listening on all interfaces, advertising the operator's
+            # clearnet IP on the same port as the onion service. An
+            # explicit `network.bind` still wins, for operators who
+            # deliberately front the node with something else.
+            return config.safeGet("network", "bind") or config.safeGet(
                 "bitmessagesettings", "onionbindip")
-        else:
-            host = '127.0.0.1'
+        host = '127.0.0.1'
         if (
             config.safeGetBoolean("bitmessagesettings", "sockslisten")
             or config.safeGet("bitmessagesettings", "socksproxytype")
@@ -282,25 +290,30 @@ class BMConnectionPool(object):
                 knownnodes.knownNodesActual = True
             if not self._bootstrapped:
                 self._bootstrapped = True
-                Proxy.proxy = (
-                    config.safeGet(
-                        'bitmessagesettings', 'sockshostname'),
-                    config.safeGetInt(
-                        'bitmessagesettings', 'socksport')
-                )
+                # set_proxy/set_onion_proxy, not `Proxy.proxy = ...`:
+                # assigning to the class replaces the property descriptor,
+                # so the validation below never ran and an unconfigured
+                # onion proxy handed socket.connect a str port -- a
+                # TypeError that took down the whole network thread on the
+                # first .onion dial.
+                Proxy.set_proxy((
+                    config.safeGet('bitmessagesettings', 'sockshostname'),
+                    config.safeGetInt('bitmessagesettings', 'socksport'),
+                ))
                 # TODO AUTH
                 # TODO reset based on GUI settings changes
                 try:
                     if not onionsocksproxytype.startswith("SOCKS"):
                         raise ValueError
-                    Proxy.onion_proxy = (
-                        config.safeGet(
-                            'network', 'onionsockshostname', None),
-                        config.safeGet(
-                            'network', 'onionsocksport', None)
-                    )
+                    onion_host = config.safeGet(
+                        'network', 'onionsockshostname', None)
+                    onion_port = config.safeGetInt(
+                        'network', 'onionsocksport', 0)
+                    if not onion_host or not onion_port:
+                        raise ValueError
+                    Proxy.set_onion_proxy((onion_host, onion_port))
                 except ValueError:
-                    Proxy.onion_proxy = None
+                    Proxy.set_onion_proxy(None)
             established = sum(
                 1 for c in self.outboundConnections.values()
                 if (c.connected and c.fullyEstablished))

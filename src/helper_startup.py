@@ -369,7 +369,13 @@ def start_proxyconfig():
             proxyconfig_start = time.time()
             if not get_plugin('proxyconfig', name=proxy_type)(config):
                 raise TypeError()
-        except TypeError:
+        # A plugin talks to external processes (tor, its control port), so
+        # it has many ways to fail. Only TypeError used to be caught, and
+        # anything else propagated out of Main.start() and left the daemon
+        # wedged: the non-daemon sql and objectProcessor threads keep the
+        # process alive with no network and no proxy. Failing closed with
+        # dontconnect is the behaviour this branch was written for.
+        except Exception:  # noqa:B902  pylint: disable=broad-except
             # cannot import shutdown here ):
             logger.error(
                 'Failed to run proxy config plugin %s',

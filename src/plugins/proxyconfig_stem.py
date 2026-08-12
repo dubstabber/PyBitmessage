@@ -65,24 +65,35 @@ def connect_plugin(config):
         logwrite(
             'sockshostname is set to remote address,'
             ' aborting stem proxy configuration')
-        return
+        # a remote proxy is a *successful* configuration: returning None
+        # made start_proxyconfig treat it as a failed plugin and set
+        # dontconnect for the whole run
+        return True
 
-    tor_config = {'SocksPort': '9050'}
+    port = config.safeGetInt('bitmessagesettings', 'socksport', 9050)
+    # The configured port has to reach tor on the first attempt too: it
+    # used to be applied only from the second one, so tor bound 9050
+    # while the rest of the client dialed `socksport`.
+    tor_config = {'SocksPort': str(port)}
 
+    # Always give this instance its own DataDirectory. Without it tor
+    # falls back to the invoking user's ~/.tor, where a second instance
+    # blocks on the directory lock until it times out.
     datadir = tempfile.mkdtemp()
+    tor_config['DataDirectory'] = datadir
+    control_port = None
     if sys.platform.startswith('win'):
         # no ControlSocket on windows because there is no Unix sockets
-        tor_config['DataDirectory'] = datadir
+        control_port = port + 1
     else:
         control_socket = os.path.join(datadir, 'control')
         tor_config['ControlSocket'] = control_socket
 
-    port = config.safeGetInt('bitmessagesettings', 'socksport', 9050)
     for attempt in range(50):
         if attempt > 0:
             port = random.randint(32767, 65535)  # nosec B311
             tor_config['SocksPort'] = str(port)
-        if tor_config.get('DataDirectory'):
+        if control_port is not None:
             control_port = port + 1
             tor_config['ControlPort'] = str(control_port)
         # It's recommended to use separate tor instance for hidden services.
@@ -117,7 +128,9 @@ def connect_plugin(config):
                 stem.control.Controller.from_socket_file(control_socket)
             )
             controller.authenticate()
-        except stem.SocketError:
+        # AuthenticationFailure is not a SocketError; both are
+        # ControllerErrors, and neither may escape into start_proxyconfig
+        except stem.ControllerError:
             # something goes wrong way
             logwrite('Failed to instantiate or authenticate on controller')
             return
@@ -129,15 +142,24 @@ def connect_plugin(config):
                      onionhostname)
         onionkeytype = config.safeGet(onionhostname, 'keytype')
 
-        response = controller.create_ephemeral_hidden_service(
-            {config.safeGetInt('bitmessagesettings', 'onionport', 8444):
-             config.safeGetInt('bitmessagesettings', 'port', 8444)},
-            key_type=(onionkeytype or 'NEW'),
-            key_content=(onionkey or onionhostname and 'ED25519-V3' or 'BEST')
-        )
-
-        if not response.is_ok():
-            logwrite('Bad response from controller ):')
+        try:
+            response = controller.create_ephemeral_hidden_service(
+                {config.safeGetInt('bitmessagesettings', 'onionport', 8444):
+                 config.safeGetInt('bitmessagesettings', 'port', 8444)},
+                key_type=(onionkeytype or 'NEW'),
+                key_content=(
+                    onionkey or onionhostname and 'ED25519-V3' or 'BEST')
+            )
+        except stem.ControllerError as err:
+            # stem raises before ever returning a non-OK response, so the
+            # is_ok() check this replaces could never fire. A keys.dat
+            # holding a v2 service (keytype = RSA1024, which modern tor
+            # rejects) or a key with no keytype used to take the whole
+            # startup down: the exception left Main.start() through
+            # start_proxyconfig, which only caught TypeError, and the
+            # non-daemon sql/objectProcessor threads kept the wedged
+            # process alive.
+            logwrite('Failed to create hidden service ): %s' % err)
             return
 
         if not onionkey:
