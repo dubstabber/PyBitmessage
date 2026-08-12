@@ -880,9 +880,10 @@ class BMRPCDispatcher(object):
             raise APIError(1, 'The specified passphrase is blank.')
         # It would be nice to make the label the passphrase but it is
         # possible that the passphrase contains non-utf-8 characters.
+        # (The decoded str must be USED -- str_chan + bytes is a py3
+        # TypeError that took createChan down entirely.)
         try:
-            passphrase.decode('utf-8')
-            label = str_chan + ' ' + passphrase
+            label = str_chan + ' ' + passphrase.decode('utf-8')
         except UnicodeDecodeError:
             label = str_chan + ' ' + repr(passphrase)
 
@@ -913,8 +914,7 @@ class BMRPCDispatcher(object):
         # It would be nice to make the label the passphrase but it is
         # possible that the passphrase contains non-utf-8 characters.
         try:
-            passphrase.decode('utf-8')
-            label = str_chan + ' ' + passphrase
+            label = str_chan + ' ' + passphrase.decode('utf-8')
         except UnicodeDecodeError:
             label = str_chan + ' ' + repr(passphrase)
 
@@ -1474,7 +1474,8 @@ class BMRPCDispatcher(object):
         objectType = 1  # .. todo::: support v4 pubkeys
         TTL = 28 * 24 * 60 * 60
         state.Inventory[inventoryHash] = (
-            objectType, pubkeyStreamNumber, payload, int(time.time()) + TTL, ''
+            objectType, pubkeyStreamNumber, payload,
+            int(time.time()) + TTL, b''  # tag must be bytes for sqlite
         )
         logger.info(
             'broadcasting inv within API command disseminatePubkey with'

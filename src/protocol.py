@@ -181,8 +181,11 @@ def checkIPAddress(host, private=False):
         hostStandardFormat = socket.inet_ntop(socket.AF_INET, host[12:])
         return checkIPv4Address(host[12:], hostStandardFormat, private)
     elif host[0:6] == b'\xfd\x87\xd8\x7e\xeb\x43':
-        # Onion, based on BMD/bitcoind
-        hostStandardFormat = base64.b32encode(host[6:]).lower() + ".onion"
+        # Onion, based on BMD/bitcoind. b32encode returns bytes on py3;
+        # decode before concatenating the '.onion' str (a network-
+        # triggerable TypeError that wedged the connection otherwise).
+        hostStandardFormat = \
+            base64.b32encode(host[6:]).decode('ascii').lower() + ".onion"
         if private:
             return False
         return hostStandardFormat

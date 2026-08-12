@@ -13,6 +13,22 @@ from .proxy import GeneralProxyError, Proxy, ProxyError
 logger = logging.getLogger('default')
 
 
+def encode_hostname(host):
+    """
+    Encode a hostname to bytes for a SOCKS domain-name field.
+
+    Prefer IDNA (punycode) for internationalized names, but fall back to
+    UTF-8 so an odd label (empty, or > 63 chars) cannot raise and wedge
+    the connect. onion/clearnet bootstrap hosts are ASCII either way.
+    """
+    if isinstance(host, (bytes, bytearray)):
+        return bytes(host)
+    try:
+        return host.encode('idna')
+    except (UnicodeError, ValueError):
+        return host.encode('utf-8')
+
+
 class Socks5AuthError(ProxyError):
     """Rised when the socks5 protocol encounters an authentication error"""
     errorCodes = (
@@ -179,13 +195,13 @@ class Socks5Connection(Socks5):
             # Well it's not an IP number,  so it's probably a DNS name.
             if self._remote_dns:
                 # Resolve remotely (the hostname, e.g. an .onion, must be
-                # sent as bytes -- this is the whole Tor connect path)
+                # sent as bytes -- this is the whole Tor connect path).
+                # The length is a single octet: struct.pack('B', ...),
+                # not chr(n).encode() which mis-encodes 128-255 to 2 bytes.
                 self.ipaddr = None
-                host = self.destination[0]
-                if isinstance(host, str):
-                    host = host.encode('idna')
+                host = encode_hostname(self.destination[0])
                 self.append_write_buf(
-                    chr(0x03).encode() + chr(len(host)).encode() + host)
+                    struct.pack('BB', 0x03, len(host)) + host)
             else:
                 # Resolve locally
                 self.ipaddr = socket.inet_aton(
@@ -215,10 +231,8 @@ class Socks5Resolver(Socks5):
         """Perform resolving"""
         # Now we can request the actual connection
         self.append_write_buf(struct.pack('BBB', 0x05, 0xF0, 0x00))
-        host = self.host.encode('idna') \
-            if isinstance(self.host, str) else self.host
-        self.append_write_buf(
-            chr(0x03).encode() + chr(len(host)).encode() + host)
+        host = encode_hostname(self.host)
+        self.append_write_buf(struct.pack('BB', 0x03, len(host)) + host)
         self.append_write_buf(struct.pack(">H", self.port))
         self.set_state("pre_connect", length=0, expectBytes=4)
         return True

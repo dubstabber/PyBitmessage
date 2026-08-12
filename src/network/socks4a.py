@@ -7,6 +7,7 @@ import socket
 import struct
 
 from .proxy import GeneralProxyError, Proxy, ProxyError
+from .socks5 import encode_hostname
 
 logger = logging.getLogger('default')
 
@@ -104,10 +105,8 @@ class Socks4aConnection(Socks4a):
             self.append_write_buf(self._encoded_auth())
         self.append_write_buf(chr(0x00).encode())
         if rmtrslv:
-            host = self.destination[0]
-            if isinstance(host, str):
-                host = host.encode('idna')
-            self.append_write_buf(host + chr(0x00).encode())
+            self.append_write_buf(
+                encode_hostname(self.destination[0]) + chr(0x00).encode())
         self.set_state("pre_connect", length=0, expectBytes=8)
         return True
 
@@ -143,9 +142,8 @@ class Socks4aResolver(Socks4a):
             self.append_write_buf(
                 userid.encode('utf-8') if isinstance(userid, str) else userid)
         self.append_write_buf(chr(0x00).encode())
-        host = self.host.encode('idna') \
-            if isinstance(self.host, str) else self.host
-        self.append_write_buf(host + chr(0x00).encode())
+        self.append_write_buf(
+            encode_hostname(self.host) + chr(0x00).encode())
         self.set_state("pre_connect", length=0, expectBytes=8)
         return True
 
