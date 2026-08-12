@@ -9,14 +9,11 @@ import os
 import re
 import sys
 
-import six
-
-# Only really old versions of Python don't have sys.hexversion. We don't
-# support them. The logging module was introduced in Python 2.3
-if not hasattr(sys, 'hexversion') or sys.hexversion < 0x20300F0:
+# Fail early on interpreters that predate the Python 3 port.
+if not hasattr(sys, 'hexversion') or sys.hexversion < 0x3060000:
     sys.exit(
         'Python version: %s\n'
-        'PyBitmessage requires Python 2.7.4 or greater (but not Python 3)'
+        'PyBitmessage requires Python 3.6 or greater'
         % sys.version
     )
 
@@ -218,7 +215,8 @@ def check_sqlite():
     if not sqlite3:
         return False
 
-    logger.info('sqlite3 Module Version: %s', sqlite3.version)
+    # sqlite3.version (the DB-API module's own version string) was
+    # removed in Python 3.14; the SQLite library version is what matters.
     logger.info('SQLite Library Version: %s', sqlite3.sqlite_version)
     # sqlite_version_number formula: https://sqlite.org/c3ref/c_source_id.html
     sqlite_version_number = (
@@ -432,25 +430,13 @@ def check_dependencies(verbose=False, optional=False):
 
     has_all_dependencies = True
 
-    # Python 2.7.4 is the required minimum.
-    # (https://bitmessage.org/forum/index.php?topic=4081.0)
-    # Python 3+ is not supported, but it is still useful to provide
-    # information about our other requirements.
+    # Python 3.6 is the required minimum; Python 2 is no longer supported.
     logger.info('Python version: %s', sys.version)
-    if sys.hexversion < 0x20704F0:
+    if sys.hexversion < 0x3060000:
         logger.error(
-            'PyBitmessage requires Python 2.7.4 or greater'
-            ' (but not Python 3+)')
+            'PyBitmessage requires Python 3.6 or greater.'
+            ' Python 3.14 is recommended.')
         has_all_dependencies = False
-    if six.PY3:
-        logger.error(
-            'PyBitmessage does not support Python 3+. Python 2.7.4'
-            ' or greater is required. Python 2.7.18 is recommended.')
-        sys.exit()
-
-    # FIXME: This needs to be uncommented when more of the code is python3 compatible
-    # if sys.hexversion >= 0x3000000 and sys.hexversion < 0x3060000:
-    #     print("PyBitmessage requires python >= 3.6 if using python 3")
 
     check_functions = [check_ripemd160, check_sqlite, check_openssl]
     if optional:
