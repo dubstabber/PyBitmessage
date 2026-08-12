@@ -9,7 +9,7 @@
 > as background), and `phase-N-report.md` files are *history* — what each phase
 > actually did and what its review found. This file is the *future*.
 >
-> Last updated: 2026-08-12, after Phase 3.
+> Last updated: 2026-08-12, during Phase 4.
 
 ## Goals, in priority order
 
@@ -39,22 +39,32 @@
 - **Prefer deleting straddle code to porting it.**
 - **Headless first.**
 
-## Current state (after Phase 3)
+## Current state (Phase 4 in progress)
 
 Phases 0 (boot), 1 (crypto/PoW), 2 (wire/TLS/codec) and 3 (dependencies,
-packaging, uv) are complete and committed. Regression suite: **290 passed,
-1 xfailed** on Python 3.14.6 / OpenSSL 3.5.7.
+packaging, uv) are complete and committed. Phase 4 is underway: 4.1, 4.5, 4.6
+and 4.7 are done. Regression suite: **352 passed, 1 xfailed** (plus 5 opt-in
+Tor tests and 2 slow daemon tests) on Python 3.14.6 / OpenSSL 3.5.7.
+
+**The headline result: a full message round trip between two separate nodes
+over Tor.** Two daemons, each with its own v3 onion service, connected only
+through Tor, exchanged a real message — correct subject and body — and the
+sender's row reached `ackreceived`, i.e. the acknowledgement came back. This
+is the non-loopback proof Phase 2 had to defer, and it immediately paid for
+itself by exposing two bugs no unit test had caught (the API's bytes/JSON
+break and `b'...'` reprs going onto the wire).
 
 **Verified working:** import and boot; address generation; the crypto stack
 (ECIES, ECDSA, RIPEMD160, WIF) on OpenSSL 3.x; proof-of-work targets matching
-py2 integer math exactly; the wire path — two real daemons complete
-version/verack and a TLS 1.2 AECDH handshake; message send→receive proven by a
-deterministic in-process round-trip; packaging (sdist + wheel with the compiled
-extension), `uv sync` from the lockfile, CI, and the container image.
+py2 integer math exactly; the wire path, including a TLS 1.2 AECDH handshake;
+packaging (sdist + wheel with the compiled extension), `uv sync` from the
+lockfile, CI, and the container image; the API surface under both apivariants;
+SOCKS5 against a real Tor with remote DNS; the `stem` plugin publishing and
+persisting a v3 hidden service; end-to-end message + ack delivery between
+nodes.
 
-**Not yet proven:** real object exchange between separate nodes over a
-non-loopback transport; SOCKS5/Tor against an actual proxy; the `stem` hidden
-service plugin (never executed under Python 3); SMTP delivery; the GUI.
+**Not yet proven:** SMTP delivery; the GUI; long-duration stability (the soak
+was minutes, not days).
 
 **The one remaining xfail** is `class_smtpServer` — stdlib `asyncore`/`smtpd`
 were removed in 3.12. It is a config-gated optional feature.
@@ -63,8 +73,9 @@ were removed in 3.12. It is a config-gated optional feature.
 
 ```bash
 uv sync --group dev                 # environment from uv.lock (+ --extra json)
-uv run pytest tests/                # regression suite (290 passed, 1 xfailed)
-uv run pytest tests/ -m 'not slow'  # skip the real-daemon shutdown test
+uv run pytest tests/                # regression suite (352 passed, 1 xfailed)
+uv run pytest tests/ -m 'not slow'  # skip the tests that start a real daemon
+PYBITMESSAGE_TEST_TOR=1 uv run pytest tests/ -m tor   # needs tor + the tor extra
 uv run python checkdeps.py          # dependency + C++ toolchain check
 uv build                            # sdist + wheel (compiles bitmsghash)
 
@@ -79,11 +90,25 @@ uv run pylint --exit-zero src                 # advisory
 podman build -t pybm . && podman run -d --name pybm pybm && podman stop pybm
 ```
 
-## Next: Phase 4 — API hardening, py2 removal, real-network proof
+## Phase 4 — API hardening, py2 removal, real-network proof
 
-Each item is commit-sized and independently verifiable.
+Each item is commit-sized and independently verifiable. **4.1, 4.5, 4.6 and
+4.7 are done**; 4.2, 4.3 and 4.4 remain.
 
-**4.1 API hardening.** `hmac.compare_digest` for the API credential check
+**4.1 API hardening.** ✅ *Done.* Landed with more than planned, because
+driving the API of a running daemon showed the encoding layer was broken
+rather than merely inelegant: `hexlify`/`b64encode` returned `bytes`, which
+`json.dumps` cannot serialize, so `sendMessage`, `decodeAddress`, every
+message getter and every listing returned `API Error 0021` (and, under the
+XML-RPC variant, silently marshalled as `<base64>` instead). Plus
+`fixPotentiallyInvalidUTF8Data` raised `AttributeError` on the `str` sqlite
+returns for TEXT columns. Fixed with `to_hex`/`to_b64` helpers, along with
+the planned items: `hmac.compare_digest`, malformed `Authorization` headers
+answering 401 instead of 500, RFC 7617 colons in passwords, the defusedxml
+non-loopback gate, `__code__`/`__defaults__`, and the umask (private files
+were created 644/666 under `-d`).
+
+<details><summary>Original 4.1 description</summary> `hmac.compare_digest` for the API credential check
 (`api.py:453-457`, currently timing-unsafe over plaintext HTTP);
 `.decode('ascii')` on every `hexlify`/`b64encode` return that reaches a client
 (a silent contract break — clients receive `b'...'` reprs); `func_code` →
@@ -92,6 +117,7 @@ binds a non-loopback address; `keys.dat` written 0600 with the umask restored
 (`bitmessagemain.py:299`, `bmconfigparser.py:136`).
 *Acceptance:* API round-trip tests assert `str` types for all hex/b64 fields; a
 test asserts 0600 on a freshly created `keys.dat`.
+</details>
 
 **4.2 Drop `six` and every PY2 branch** (38 files; heaviest is
 `six.moves.queue` in 14 files). Mechanical, so it lands as its own reviewable
@@ -107,20 +133,34 @@ self-skips under `-t`, so `bitmessagemain.py -t` proves less than it appears to.
 **4.4 Decide `class_smtpServer`** — port to `aiosmtpd` or remove the feature.
 This retires the last xfail either way.
 
-**4.5 Tor track (see below).** Exercise SOCKS5 and the `stem` plugin against a
-real Tor, then use two onion services for the **non-loopback two-node soak**
-deferred from Phase 2.
-*Acceptance:* two daemons exchange a real message object end to end, with
-inventory and message-database rows on the receiving side.
+**4.5 Tor track.** ✅ *Done, and it was the most productive item so far.*
+SOCKS5 works against a real Tor with remote DNS; the `stem` plugin (never
+executed under Python 3 before) launches its own Tor and publishes a v3 hidden
+service. The two-node onion soak completed a full message + ack round trip.
+A 13-agent audit of the tor/SOCKS/onion paths (5 findings confirmed
+adversarially, 3 refuted) additionally fixed: `Proxy.proxy`/`onion_proxy`
+assigned on the class, which replaced the property descriptor so validation
+never ran and a `str` port killed the network thread; `getListeningIP`
+ignoring `onionbindip` whenever `sockslisten` was on, so **every hidden-service
+node was listening on all interfaces**; `stem.ProtocolError` escaping
+`connect_plugin` (the `is_ok()` guard was unreachable) and wedging startup
+through a `start_proxyconfig` that caught only `TypeError`; the plugin
+publishing an address it then failed to record; and `checkIPAddress` minting
+`=`-padded junk hostnames from attacker-controlled onionpeer payloads.
+Live tests are opt-in (`PYBITMESSAGE_TEST_TOR=1`); everything else is pinned
+by ordinary unit tests.
 
-**4.6 Delete dead py2 artifacts:** `src/sslkeys/*.pem` (committed private keys,
-now generated at runtime), the py2 launcher `src/pybitmessage`, and the
-`pybitmessage` pseudo-symlink at the repo root if nothing still resolves through
-it.
+**4.6 Delete dead py2 artifacts.** ✅ *Done.* `src/pybitmessage` (a python2.7
+`pkg_resources`+`execfile` shim) and `src/sslkeys/{cert,key}.pem` — a
+self-signed certificate that expired in 2015, committed with its private key
+and never loaded, because the anonymous `AECDH-AES256-SHA` suite uses no
+certificate. The repo-root `pybitmessage` file is kept for now: `docs/conf.py`
+still autodocs through the `pybitmessage.` prefix.
 
-**4.7 Publish the SHA-1 signature sunset plan** (`highlevelcrypto.py:225-232`).
-Accepting SHA-1 signatures is currently deliberate for network compatibility;
-document the deprecation path rather than changing behavior unilaterally.
+**4.7 SHA-1 signature sunset plan.** ✅ *Done* —
+[sha1-signature-sunset.md](sha1-signature-sunset.md). No behavior change: this
+client already signs with SHA-256, and the four-stage plan starts by measuring
+how much SHA-1 traffic actually exists before anyone argues about dates.
 
 ## Tor: what it buys and how to set it up
 
