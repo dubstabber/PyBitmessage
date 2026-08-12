@@ -1,0 +1,64 @@
+# PyBitmessage Python-3 Modernization Regression Suite
+
+This `tests/` tree is a **characterization / regression harness** created to
+guard the Python 2 → Python 3.14 upgrade. It is separate from the project's
+original suite in `src/tests/` and is designed to run *before, during, and
+after* the port without installing the package.
+
+## Why it exists
+
+The port has to change load-bearing crypto, protocol, and networking code. This
+suite locks in the *current, verified-correct* behavior of the pieces that
+already work under Python 3.14, so a refactor that silently breaks them fails
+loudly. It also encodes the known breakages as tracked expected-failures, giving
+a live progress bar of the migration.
+
+## Two tiers of tests
+
+| Tier | Marker | Meaning |
+|------|--------|---------|
+| **Green now** | *(none)* | Runs and passes on Python 3.14 today. A failure = regression. |
+| **Known breakage** | `xfail(strict=False)` + `known_python3_breakage` | Currently fails because of a Python 3.12+ stdlib removal. Flips to **XPASS** when the port fixes the cause — that's your signal the fix landed. |
+
+When a `known_python3_breakage` test turns **XPASS**, promote it: remove the
+`xfail`, and (for import checks) move the module from `BROKEN_NOW` to
+`IMPORTABLE_NOW` in `regression/test_python3_port_status.py`.
+
+## What's covered
+
+| File | Subject | Status |
+|------|---------|--------|
+| `test_crypto_highlevel.py` | `highlevelcrypto` sign/verify, ECIES, hashing, WIF, RNG (secp256k1) | green |
+| `test_pyelliptic_ecc.py` | `pyelliptic` ECC on secp256k1 **+ the `sect283r1` GF2m trap** | green |
+| `test_addresses.py` | varint + Base58 address encode/decode + checksum | green |
+| `test_proofofwork.py` | PoW acceptance algorithm & target formula; **Py2/3 division hazard** | green (+1 xfail) |
+| `test_serialization.py` | msgpack round-trip; **vendored umsgpack fallback breakage** | green (+1 xfail) |
+| `test_randomtrackingdict.py` | download-scheduler dict semantics | green |
+| `test_python3_port_status.py` | live import-status map of the whole port | green + xfail |
+| `test_protocol_wire.py` | wire framing/checksum (needs `protocol` to import) | xfail until port |
+
+## Running
+
+```bash
+# 1. Create an environment (uv recommended)
+uv venv --python 3.14
+uv pip install pycryptodome six msgpack psutil pytest
+
+# 2. Run the suite from the repo root
+pytest tests/                       # uses tests/pytest.ini
+pytest tests/ -v                    # verbose, shows every xfail reason
+pytest tests/ -m crypto             # only crypto tests
+pytest tests/ --cov=src             # with coverage
+```
+
+`tests/conftest.py` puts `src/` on `sys.path`, so no install step is required.
+
+## Baseline (Python 3.14.6, OpenSSL 3.5.7, 2026-08)
+
+```
+80 passed, 21 xfailed
+```
+
+All 21 xfails are the documented Python 3.12+ stdlib-removal breakages
+(`SafeConfigParser`, `distutils`, `collections.Hashable`). See
+`docs/modernization/` for the full analysis and remediation roadmap.

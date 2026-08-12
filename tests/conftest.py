@@ -1,0 +1,82 @@
+"""
+Pytest configuration and shared fixtures for the PyBitmessage regression suite.
+
+This suite is a *characterization / regression* harness written to guard the
+Python 2 -> Python 3.14 modernization. It runs against the application source in
+``src/`` without installing the package, so it works both before and after the
+port lands.
+
+Two tiers of tests live here:
+
+* **Green now** -- exercise modules that already import and behave correctly
+  under Python 3.14 + OpenSSL 3.x (crypto, addresses, serialization, ...).
+  These must keep passing through the whole upgrade; a failure means a
+  regression was introduced.
+
+* **Known breakage** -- documented, *expected* failures caused by Python 3.12+
+  stdlib removals (``configparser.SafeConfigParser``, ``distutils``,
+  ``asyncore``). They are marked ``xfail(strict=False)`` so that, once the port
+  fixes the underlying module, the test flips to ``XPASS`` and signals that the
+  fix worked and the behavior is now locked in. See
+  :func:`pytest_configure` for the marker.
+
+Run with::
+
+    pytest tests/ -v
+
+or with coverage::
+
+    pytest tests/ --cov=src --cov-report=term-missing
+"""
+import os
+import sys
+
+import pytest
+
+# --- Make the application source importable ---------------------------------
+# The app lives in ``src/`` (``pybitmessage`` at the repo root is a symlink to
+# it). We insert ``src`` on sys.path so ``import highlevelcrypto`` etc. resolve
+# the same way the running daemon resolves them via ``pathmagic``.
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC_DIR = os.path.join(REPO_ROOT, "src")
+if SRC_DIR not in sys.path:
+    sys.path.insert(0, SRC_DIR)
+
+
+def pytest_configure(config):
+    """Register the custom markers this suite uses."""
+    config.addinivalue_line(
+        "markers",
+        "known_python3_breakage(reason): a currently-expected failure caused "
+        "by a Python 3.12+ stdlib removal; should turn XPASS once the port "
+        "fixes the module.",
+    )
+    config.addinivalue_line(
+        "markers",
+        "crypto: exercises the cryptographic stack (OpenSSL/pyelliptic).",
+    )
+    config.addinivalue_line(
+        "markers",
+        "network: exercises the networking / wire-protocol stack.",
+    )
+
+
+def imports(module_name):
+    """Return ``(ok, exc)`` for attempting to import *module_name*.
+
+    Helper used by the port-status tracker so a broken import is captured as
+    data instead of aborting collection.
+    """
+    try:
+        __import__(module_name)
+        return True, None
+    except Exception as exc:  # noqa: BLE001 - we want every failure mode
+        return False, exc
+
+
+@pytest.fixture(scope="session")
+def keypair():
+    """A fresh Bitmessage secp256k1 keypair as ``(privkey, pubkey)`` bytes."""
+    import highlevelcrypto
+
+    return highlevelcrypto.random_keys()

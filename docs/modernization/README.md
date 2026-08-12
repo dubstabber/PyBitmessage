@@ -1,0 +1,72 @@
+# PyBitmessage Modernization — Analysis & Documentation
+
+This directory is the analysis and design documentation produced to plan the
+**Python 2 → Python 3.14 upgrade**, the **security/stability hardening**, and the
+**build-tooling move to `uv`**. It is *analysis and documentation only* — no
+application logic was changed to produce it.
+
+Everything here was verified against **Python 3.14.6 / OpenSSL 3.5.7 on Linux**
+(2026-08-12). Claims are cited as `file:line`; items marked **CONFIRMED** were
+verified by running code on the target interpreter.
+
+## Start here
+
+**[00 — Executive Summary](00-executive-summary.md)** — the honest state of the
+codebase, the ten highest risks in one ranked table, a five-phase upgrade
+roadmap, and what to regression-test first. Read this if you read nothing else.
+
+## The one-paragraph version
+
+The port is about half done. **All source byte-compiles under 3.14** and the
+**crypto stack works end-to-end** on OpenSSL 3.5.7 — but the app **cannot start**:
+`configparser.SafeConfigParser` (removed in 3.12) breaks the import graph at
+`src/bmconfigparser.py:18`, and `src/depends.py:445` *deliberately* calls
+`sys.exit()` on any Python 3 (with status 0, which is why CI has looked green).
+Those two are a same-day fix. After that, the *receive* path is partly ported
+but the *send* path, message codecs, ACK validation, TLS, SOCKS/Tor, and UPnP
+have never executed under Py3 and each hits a first-call `TypeError`. The Qt GUI
+is **PyQt4** — a separate, project-sized port; the headless daemon can ship
+Python-3-only first, in weeks.
+
+## Contents
+
+| Doc | What it covers |
+|-----|----------------|
+| [00 — Executive Summary](00-executive-summary.md) | State of the codebase, top-10 risks, phased roadmap, test priorities |
+| [01 — Architecture & Core Logic](01-architecture.md) | Boot sequence, thread/queue model, storage, config, send/receive data flow |
+| [02 — Cryptography](02-cryptography.md) | pyelliptic/OpenSSL ctypes stack, address crypto, RNG, PoW, OpenSSL-3 risk (+ runtime addendum) |
+| [03 — Networking](03-networking.md) | Vendored asyncore fork, connection lifecycle, wire handlers, TLS, Tor/SOCKS, UPnP |
+| [04 — Protocol & Message Handling](04-protocol-and-api.md) | Wire primitives, object processing, msgpack codecs, message types, RPC/API, SMTP/CLI |
+| [05 — Python 3 Migration](05-python3-migration.md) | Full Py2→3.14 incompatibility catalog + prioritized remediation roadmap |
+| [06 — Dependencies & uv](06-dependencies-and-uv.md) | Dependency inventory, per-package 3.14 assessment, C extension, concrete `pyproject.toml` + `uv` migration |
+| [07 — Security Analysis](07-security-analysis.md) | Bandit/Semgrep/pip-audit results + source review, ranked findings, tool setup |
+
+## Companion deliverables (outside this directory)
+
+- **Regression test suite:** [`tests/`](../../tests/) — a two-tier characterization
+  harness (see [`tests/README.md`](../../tests/README.md)). Baseline on 3.14.6:
+  **80 passed, 21 xfailed**, where every xfail is a documented Python 3.12+
+  stdlib-removal breakage that will flip to XPASS as the port fixes it.
+
+## How this was produced
+
+A multi-agent analysis fanned out seven independent specialists (architecture,
+networking, crypto, protocol, Py2→3, security, dependencies) over the source
+tree, each verifying claims by running code on Python 3.14.6, followed by a
+synthesis pass. The lead separately verified the crypto round-trips, the import
+breakage map, the C-extension build, and ran the security scanners
+(Bandit 1.9.4, Semgrep, pip-audit) via `uvx`.
+
+## Ground rules for the port (from this analysis)
+
+1. **Fix `bmconfigparser` and the `depends.py` PY3 gate first** — nothing imports
+   or boots until both are done, and together they are a same-day change.
+2. **Write the regression tests before touching crypto/protocol/networking.**
+   The dangerous failures here are *silent*: consensus-divergent PoW targets and
+   byte-invalid wire objects that pass local checks but every peer rejects.
+   `tests/` already covers the green-now surface and tracks the rest.
+3. **Ship headless-first.** The daemon + API + curses path is reachable in weeks;
+   the PyQt4→Qt6 GUI port is an independent, parallel workstream.
+4. **Prefer deleting straddle code to porting it** — drop `six`, the vendored
+   `umsgpack` fallback, `python_prctl` (3.14 names threads natively), and the
+   dead `ssl.wrap_socket` branch as their own reviewable cleanup phase.
