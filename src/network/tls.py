@@ -2,12 +2,10 @@
 SSL/TLS negotiation.
 """
 import logging
-import os
 import socket
 import ssl
 
 import network.asyncore_pollchoose as asyncore
-import paths
 from network.advanceddispatcher import AdvancedDispatcher
 from network import receiveDataQueue
 
@@ -30,13 +28,15 @@ class TLSDispatcher(AdvancedDispatcher):
     """TLS functionality for classes derived from AdvancedDispatcher"""
     # pylint: disable=too-many-instance-attributes,super-init-not-called
     # pylint: disable=unused-argument
-    def __init__(self, _=None, sock=None, certfile=None, keyfile=None,
+    def __init__(self, _=None, sock=None,
                  server_side=False, ciphers=sslProtocolCiphers):
         self.want_read = self.want_write = True
-        self.certfile = certfile or os.path.join(
-            paths.codePath(), 'sslkeys', 'cert.pem')
-        self.keyfile = keyfile or os.path.join(
-            paths.codePath(), 'sslkeys', 'key.pem')
+        # No certificate is involved: Bitmessage connections use the
+        # anonymous suite AECDH-AES256-SHA, so nothing ever called
+        # load_cert_chain(). The certfile/keyfile attributes only pointed
+        # at src/sslkeys/*.pem -- a self-signed certificate that expired
+        # in 2015, shipped in the repository together with its private
+        # key -- and both are gone.
         self.server_side = server_side
         self.ciphers = ciphers
         self.tlsStarted = False

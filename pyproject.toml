@@ -118,7 +118,6 @@ packages = [
 pybitmessage = [
     "bitmessageqt/*.ui",
     "bitmsghash/*.cl",
-    "sslkeys/*.pem",
     "translations/*.ts",
     "translations/*.qm",
     "default.ini",
