@@ -10,7 +10,6 @@ import platform
 import socket
 import sys
 import time
-from distutils.version import StrictVersion
 from struct import pack
 from six.moves import configparser
 
@@ -284,11 +283,9 @@ def adjustHalfOpenConnectionsLimit():
         if sys.platform[0:3] == "win":
             # Some XP and Vista systems can only have 10 outgoing
             # connections at a time.
-            VER_THIS = StrictVersion(platform.version())
-            is_limited = (
-                StrictVersion("5.1.2600") <= VER_THIS
-                and StrictVersion("6.0.6000") >= VER_THIS
-            )
+            VER_THIS = tuple(
+                int(n) for n in platform.version().split("."))
+            is_limited = (5, 1, 2600) <= VER_THIS <= (6, 0, 6000)
     except ValueError:
         pass
 
