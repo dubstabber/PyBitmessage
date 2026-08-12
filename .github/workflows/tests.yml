@@ -30,8 +30,11 @@ jobs:
           enable-cache: true
 
       - name: Sync environment from the lockfile
-        # .python-version pins the interpreter to 3.14 (uv-managed build)
-        run: uv sync --frozen --group dev
+        # .python-version pins the interpreter to 3.14 (uv-managed build).
+        # The json extra (jsonrpclib-pelix) is included so the JSON-RPC
+        # API tests run for real; the other extras need system libraries
+        # (Qt, GObject, OpenCL) that this job deliberately does without.
+        run: uv sync --frozen --group dev --extra json
 
       - name: Check dependencies
         run: uv run python checkdeps.py

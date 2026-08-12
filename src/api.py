@@ -419,6 +419,12 @@ class BMXMLRPCRequestHandler(xmlrpc_server.SimpleXMLRPCRequestHandler):
             self.end_headers()
         else:
             # got a valid XML RPC response
+            if isinstance(response, str):
+                # The stdlib XML-RPC dispatcher marshals to bytes, but
+                # jsonrpclib-pelix returns JSON text: encode before the
+                # length is measured, or Content-length counts characters
+                # and wfile.write() rejects str outright.
+                response = response.encode('utf-8')
             self.send_response(http_client.OK)
             self.send_header("Content-type", self.server.content_type)
             self.send_header("Content-length", str(len(response)))
