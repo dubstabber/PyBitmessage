@@ -281,11 +281,18 @@ class singleAPI(StoppableThread):
                     logger.warning(
                         'Failed to start API listener on port %s', port)
                     port = random.randint(32767, 65535)  # nosec B311
+                # allow_none: the by-id getters document "may also return
+                # None if message was not found", and the legacy variant
+                # renders that as json null. Without this the XML-RPC
+                # variant could not marshal it at all and answered
+                # "cannot marshal None unless allow_none is enabled"
+                # for a simple miss.
                 se = StoppableRPCServer(
                     (config.get(
                         'bitmessagesettings', 'apiinterface'),
                      port),
-                    BMXMLRPCRequestHandler, True, encoding='UTF-8')
+                    BMXMLRPCRequestHandler, True, encoding='UTF-8',
+                    allow_none=True)
             except socket.error as e:
                 if e.errno in (errno.EADDRINUSE, errno.WSAEADDRINUSE):
                     continue

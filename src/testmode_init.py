@@ -14,23 +14,33 @@ def populate_api_test_data():
     '''Adding test records in inbox table'''
     helper_sql.sql_ready.wait()
 
+    # A real msgid is the object's inventory hash, i.e. *bytes*, and the
+    # column is a blob. Inserting str put rows in the inbox that sqlite
+    # can never match against the hex ids the API hands out (a TEXT value
+    # never equals a BLOB parameter), so getInboxMessageById returned
+    # null for them and trashMessage silently did nothing.
+    ids = [
+        msgid.encode('ascii') if isinstance(msgid, str) else msgid
+        for msgid in sample_inbox_msg_ids
+    ]
+
     test1 = (
-        sample_inbox_msg_ids[0], sample_deterministic_addr4,
+        ids[0], sample_deterministic_addr4,
         sample_deterministic_addr4, 'Test1 subject', int(time.time()),
         'Test1 body', 'inbox', 2, 0, uuid.uuid4().bytes
     )
     test2 = (
-        sample_inbox_msg_ids[1], sample_deterministic_addr4,
+        ids[1], sample_deterministic_addr4,
         sample_deterministic_addr4, 'Test2 subject', int(time.time()),
         'Test2 body', 'inbox', 2, 0, uuid.uuid4().bytes
     )
     test3 = (
-        sample_inbox_msg_ids[2], sample_deterministic_addr4,
+        ids[2], sample_deterministic_addr4,
         sample_deterministic_addr4, 'Test3 subject', int(time.time()),
         'Test3 body', 'inbox', 2, 0, uuid.uuid4().bytes
     )
     test4 = (
-        sample_inbox_msg_ids[3], sample_deterministic_addr4,
+        ids[3], sample_deterministic_addr4,
         sample_deterministic_addr4, 'Test4 subject', int(time.time()),
         'Test4 body', 'inbox', 2, 0, uuid.uuid4().bytes
     )
