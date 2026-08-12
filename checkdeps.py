@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 """
 Check dependencies and give recommendations about how to satisfy them
 
@@ -7,53 +7,58 @@ Limitations:
     * Does not detect whether packages are already installed. Solving this requires writing more of a configuration
     management system. Or we could switch to an existing one.
     * Not fully PEP508 compliant. Not slightly. It makes bold assumptions about the simplicity of the contents of
-    EXTRAS_REQUIRE. This is fine because most developers do, too.
+    the optional-dependencies table. This is fine because most developers do, too.
 """
 
 import os
 import sys
-from distutils.errors import CompileError
+from importlib import import_module
+
 try:
     from setuptools.dist import Distribution
     from setuptools.extension import Extension
     from setuptools.command.build_ext import build_ext
+    # distutils.errors.CompileError disappeared with distutils in 3.12
+    from setuptools.errors import CompileError
     HAVE_SETUPTOOLS = True
-    # another import from setuptools is in setup.py
-    from setup import EXTRAS_REQUIRE
 except ImportError:
     HAVE_SETUPTOOLS = False
-    EXTRAS_REQUIRE = {}
-
-from importlib import import_module
 
 from src.depends import detectOS, PACKAGES, PACKAGE_MANAGER
 
+try:
+    import tomllib
+except ImportError:  # Python < 3.11
+    tomllib = None
+
+
+def _load_extras_require():
+    """The optional extras live in pyproject.toml now (PEP 621)"""
+    if tomllib is None:
+        return {}
+    path = os.path.join(os.path.abspath(os.path.dirname(__file__)),
+                        'pyproject.toml')
+    try:
+        with open(path, 'rb') as src:
+            return tomllib.load(src)['project']['optional-dependencies']
+    except (OSError, KeyError, tomllib.TOMLDecodeError):
+        return {}
+
+
+EXTRAS_REQUIRE = _load_extras_require()
 
 COMPILING = {
     "Debian": "build-essential libssl-dev",
     "Ubuntu": "build-essential libssl-dev",
-    "Fedora": "gcc-c++ redhat-rpm-config python-devel openssl-devel",
-    "openSUSE": "gcc-c++ libopenssl-devel python-devel",
+    "Fedora": "gcc-c++ redhat-rpm-config python3-devel openssl-devel",
+    "openSUSE": "gcc-c++ libopenssl-devel python3-devel",
     "optional": False,
 }
 
-# OS-specific dependencies for optional components listed in EXTRAS_REQUIRE
-EXTRAS_REQUIRE_DEPS = {
-    # The values from setup.EXTRAS_REQUIRE
-    'python_prctl': {
-        # The packages needed for this requirement, by OS
-        "OpenBSD": [""],
-        "FreeBSD": [""],
-        "Debian": ["libcap-dev python-prctl"],
-        "Ubuntu": ["libcap-dev python-prctl"],
-        "Ubuntu 12": ["libcap-dev python-prctl"],
-        "Ubuntu 20": [""],
-        "openSUSE": [""],
-        "Fedora": ["prctl"],
-        "Guix": [""],
-        "Gentoo": ["dev-python/python-prctl"],
-    },
-}
+# OS-specific system dependencies for optional components listed in
+# EXTRAS_REQUIRE. The only entry used to be python_prctl (libcap-dev),
+# dropped in Phase 3: Python 3.14 names threads natively.
+EXTRAS_REQUIRE_DEPS = {}
 
 
 def detectPrereqs(missing=True):

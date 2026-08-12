@@ -72,20 +72,20 @@ PACKAGES = {
         " because setuptools does not support PyQt."
     },
     "msgpack": {
-        "OpenBSD": "py-msgpack",
-        "FreeBSD": "py27-msgpack-python",
-        "Debian": "python-msgpack",
-        "Ubuntu": "python-msgpack",
-        "Ubuntu 12": "msgpack-python",
-        "Ubuntu 20": "",
-        "openSUSE": "python-msgpack-python",
-        "Fedora": "python2-msgpack",
-        "Guix": "python2-msgpack",
+        "OpenBSD": "py3-msgpack",
+        "FreeBSD": "py311-msgpack",
+        "Debian": "python3-msgpack",
+        "Ubuntu": "python3-msgpack",
+        "Ubuntu 12": "python3-msgpack",
+        "Ubuntu 20": "python3-msgpack",
+        "openSUSE": "python3-msgpack-python",
+        "Fedora": "python3-msgpack",
+        "Guix": "python-msgpack",
         "Gentoo": "dev-python/msgpack",
-        "optional": True,
+        "optional": False,
         "description":
-        "python-msgpack is recommended for improved performance of"
-        " message encoding/decoding"
+        "python3-msgpack is required for message encoding/decoding"
+        " (the bundled fallback codec was removed)"
     },
     "pyopencl": {
         "FreeBSD": "py27-pyopencl",
@@ -104,28 +104,18 @@ PACKAGES = {
         " GPU acceleration for proof of work.\n"
         "You also need a compatible GPU and drivers."
     },
-    "setuptools": {
-        "OpenBSD": "py-setuptools",
-        "FreeBSD": "py27-setuptools",
-        "Debian": "python-setuptools",
-        "Ubuntu": "python-setuptools",
-        "Ubuntu 12": "python-setuptools",
-        "Ubuntu 20": "python-setuptools",
-        "Fedora": "python2-setuptools",
-        "openSUSE": "python-setuptools",
-        "Guix": "python2-setuptools",
-        "Gentoo": "dev-python/setuptools",
-        "optional": False,
-    },
+    # setuptools was checked here as a mandatory *runtime* dependency;
+    # since the plugin loader moved to importlib.metadata it is a
+    # build-time tool only and its entry was removed.
     "six": {
-        "OpenBSD": "py-six",
-        "FreeBSD": "py27-six",
-        "Debian": "python-six",
-        "Ubuntu": "python-six",
-        "Ubuntu 12": "python-six",
-        "Ubuntu 20": "python-six",
-        "Fedora": "python-six",
-        "openSUSE": "python-six",
+        "OpenBSD": "py3-six",
+        "FreeBSD": "py311-six",
+        "Debian": "python3-six",
+        "Ubuntu": "python3-six",
+        "Ubuntu 12": "python3-six",
+        "Ubuntu 20": "python3-six",
+        "Fedora": "python3-six",
+        "openSUSE": "python3-six",
         "Guix": "python-six",
         "Gentoo": "dev-python/six",
         "optional": False,
@@ -278,7 +268,12 @@ def check_openssl():
             # pylint: disable=no-member
             paths.insert(0, os.path.join(sys._MEIPASS, 'libeay32.dll'))
     else:
-        paths = ['libcrypto.so', 'libcrypto.so.1.0.0']
+        # keep in sync with the search list in pyelliptic/openssl.py:
+        # unversioned .so symlinks need the -devel packages installed
+        paths = [
+            'libcrypto.so', 'libcrypto.so.3',
+            'libcrypto.so.1.1', 'libcrypto.so.1.0.0'
+        ]
     if sys.platform == 'darwin':
         paths.extend([
             'libcrypto.dylib',
@@ -411,13 +406,16 @@ def check_pyqt():
 
 
 def check_msgpack():
-    """Do sgpack module check.
+    """Do msgpack module check.
 
-    simply checking if msgpack package with all its dependency
-    is available or not as recommended for messages coding.
+    Check that the msgpack package is importable: message
+    encoding/decoding requires it since the bundled fallback codec
+    was removed. (This used to compare against ``False`` although
+    ``try_import`` returns ``None`` on failure, so a missing msgpack
+    was never actually reported.)
     """
     return try_import(
-        'msgpack', 'It is highly recommended for messages coding.') is not False
+        'msgpack', 'It is required for message encoding.') is not None
 
 
 def check_dependencies(verbose=False, optional=False):
@@ -441,9 +439,10 @@ def check_dependencies(verbose=False, optional=False):
             ' Python 3.14 is recommended.')
         has_all_dependencies = False
 
-    check_functions = [check_ripemd160, check_sqlite, check_openssl]
+    check_functions = [
+        check_ripemd160, check_sqlite, check_openssl, check_msgpack]
     if optional:
-        check_functions.extend([check_msgpack, check_pyqt, check_curses])
+        check_functions.extend([check_pyqt, check_curses])
 
     # Unexpected exceptions are handled here
     for check in check_functions:
