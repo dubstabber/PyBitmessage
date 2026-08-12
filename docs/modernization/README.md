@@ -43,14 +43,16 @@ Python-3-only first, in weeks.
 | [06 — Dependencies & uv](06-dependencies-and-uv.md) | Dependency inventory, per-package 3.14 assessment, C extension, concrete `pyproject.toml` + `uv` migration |
 | [07 — Security Analysis](07-security-analysis.md) | Bandit/Semgrep/pip-audit results + source review, ranked findings, tool setup |
 | [Phase 0 Report](phase-0-report.md) | **Executed 2026-08-12**: boot fixes landed + 7 additional bugs found by the verification workflow; daemon boots and shuts down cleanly on 3.14 |
+| [Phase 1 Report](phase-1-report.md) | **Executed 2026-08-12**: PoW targets restored to exact py2 integer math (golden vectors first), EVP_MD_CTX leak fixed, pyelliptic moved off deprecated/GF2m coordinate bindings, crypto failure modes hardened |
 
 ## Companion deliverables (outside this directory)
 
 - **Regression test suite:** [`tests/`](../../tests/) — a two-tier characterization
   harness (see [`tests/README.md`](../../tests/README.md)). Baseline on 3.14.6
-  after Phase 0: **111 passed, 2 xfailed** (pre-Phase-0 it was 80/21; every
-  xfail is a documented stdlib-removal breakage that flips to XPASS as the
-  port fixes it).
+  after Phase 1: **187 passed, 2 xfailed** (Phase 0: 111/2; pre-Phase-0: 80/21;
+  every xfail is a documented stdlib-removal breakage that flips to XPASS as
+  the port fixes it). Phase 1 added the consensus golden-vector and crypto
+  KAT suites.
 
 ## How this was produced
 

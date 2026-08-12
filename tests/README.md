@@ -56,8 +56,13 @@ pytest tests/ --cov=src             # with coverage
 ## Baseline (Python 3.14.6, OpenSSL 3.5.7, 2026-08)
 
 ```
-104 passed, 2 xfailed        # after Phase 0 (boot fixes) landed
+187 passed, 2 xfailed        # after Phase 1 (crypto/PoW correctness) landed
 ```
+
+The Phase 0 baseline was `111 passed, 2 xfailed`; Phase 1 added the PoW
+consensus golden vectors, the crypto known-answer suites and the
+failure-mode hardening guards (see
+`docs/modernization/phase-1-report.md`).
 
 Pre-Phase-0 baseline was `80 passed, 21 xfailed`; the Phase 0 boot fixes
 (`SafeConfigParser` → `ConfigParser`, `distutils` removal, the Py3 exit gate,
