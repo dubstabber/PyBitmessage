@@ -1,0 +1,135 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pybitmessage"
+description = "Reference client for Bitmessage: a P2P communications protocol"
+readme = "README.md"
+license = "MIT"
+license-files = ["COPYING", "LICENSE"]
+requires-python = ">=3.10"
+dynamic = ["version"]
+# The Python 3 port is developed and verified on CPython 3.14; the floor is
+# 3.10 (importlib.metadata entry_points(group=...) in plugins/plugin.py).
+dependencies = [
+    # message payload codec (helper_msgcoding.py) - hard dependency since
+    # Phase 3 removed the vendored umsgpack fallback
+    "msgpack>=1.0.5",
+    # security control on the network-facing XML parsers (api.py, upnp.py);
+    # promoted from the old 'xml' extra
+    "defusedxml>=0.7.1",
+    # TRANSITIONAL: py2-straddle helper, scheduled for removal in Phase 4
+    "six>=1.16",
+]
+classifiers = [
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Internet",
+    "Topic :: Security :: Cryptography",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+
+[project.urls]
+Homepage = "https://bitmessage.org"
+Source = "https://github.com/Bitmessage/PyBitmessage"
+
+# Dropped from the old setup.py EXTRAS_REQUIRE:
+#   prctl   - Python 3.14 names threads natively (src/threads.py)
+#   notify2 - vestigial; the plugin actually imports PyGObject ('gir')
+#   sound   - named stdlib 'winsound', which is not a PyPI package
+[project.optional-dependencies]
+docs = ["sphinx"]
+gir = ["PyGObject"]
+json = ["jsonrpclib-pelix"]  # py3 fork; original jsonrpclib is py2-only
+opencl = ["pyopencl", "numpy"]
+qrcode = ["qrcode>=7"]
+# only needed where OpenSSL is built without ripemd160 (fallback/__init__.py)
+ripemd = ["pycryptodome"]
+tor = ["stem>=1.8.2"]
+xdg = ["pyxdg"]
+# satisfies qidenticon.py; the main GUI is still PyQt4 and awaits its port
+qt = ["PyQt5>=5.15; platform_machine == 'x86_64'"]
+# + the system 'dialog' binary (src/depends.py check_curses)
+curses = ["pythondialog"]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "coverage",
+    "psutil",       # src/tests/test_api.py, src/tests/test_process.py
+    "xvfbwrapper; sys_platform == 'linux'",
+    "pylint",
+    "flake8",
+    "pycodestyle",
+    "bandit",
+]
+
+[project.scripts]
+pybitmessage = "pybitmessage.bitmessagemain:main"
+
+# Entry-point extras markers ("module [extra]") from the old setup.py were
+# dropped: importlib.metadata (the loader since Phase 3) ignores them, the
+# PEP 621 validator rejects extras-only references, and plugins/plugin.py
+# already skips any plugin whose imports are missing.
+[project.entry-points."bitmessage.gui.menu"]
+"address.qrcode" = "pybitmessage.plugins.menu_qrcode"
+
+[project.entry-points."bitmessage.notification.message"]
+notify2 = "pybitmessage.plugins.notification_notify2"
+
+[project.entry-points."bitmessage.notification.sound"]
+"theme.canberra" = "pybitmessage.plugins.sound_canberra"
+"file.gstreamer" = "pybitmessage.plugins.sound_gstreamer"
+"file.fallback" = "pybitmessage.plugins.sound_playfile"
+
+[project.entry-points."bitmessage.indicator"]
+libmessaging = "pybitmessage.plugins.indicator_libmessaging"
+
+[project.entry-points."bitmessage.desktop"]
+freedesktop = "pybitmessage.plugins.desktop_xdg"
+
+[project.entry-points."bitmessage.proxyconfig"]
+stem = "pybitmessage.plugins.proxyconfig_stem"
+
+[tool.setuptools]
+package-dir = {pybitmessage = "src"}
+# Static list (find() cannot be used: the package root is remapped and the
+# tree contains py2-only/unported subtrees we deliberately do not ship,
+# e.g. mockbm, backend and the kivy test data).
+packages = [
+    "pybitmessage",
+    "pybitmessage.bitmessagecurses",
+    "pybitmessage.bitmessagekivy",
+    "pybitmessage.bitmessagekivy.baseclass",
+    "pybitmessage.bitmessageqt",
+    "pybitmessage.fallback",
+    "pybitmessage.messagetypes",
+    "pybitmessage.network",
+    "pybitmessage.plugins",
+    "pybitmessage.pyelliptic",
+    "pybitmessage.storage",
+]
+
+[tool.setuptools.package-data]
+pybitmessage = [
+    "bitmessageqt/*.ui",
+    "bitmsghash/*.cl",
+    "sslkeys/*.pem",
+    "translations/*.ts",
+    "translations/*.qm",
+    "default.ini",
+    "sql/*.sql",
+    "images/*.png",
+    "images/*.ico",
+    "images/*.icns",
+    "bitmessagekivy/main.kv",
+    "bitmessagekivy/screens_data.json",
+    "bitmessagekivy/kv/*.kv",
+    "images/kivy/payment/*.png",
+    "images/kivy/*.gif",
+    "images/kivy/text_images*.png",
+]
+
+[tool.setuptools.dynamic]
+version = {attr = "pybitmessage.version.softwareVersion"}
