@@ -1,3 +1,3 @@
 #!/bin/sh
 
-python2 pybitmessage/bitmessagemain.py "$@"
+exec python3 src/bitmessagemain.py "$@"
