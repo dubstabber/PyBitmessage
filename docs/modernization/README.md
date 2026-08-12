@@ -18,11 +18,13 @@ roadmap, and what to regression-test first. Read this if you read nothing else.
 ## The one-paragraph version
 
 The port is about half done. **All source byte-compiles under 3.14** and the
-**crypto stack works end-to-end** on OpenSSL 3.5.7 — but the app **cannot start**:
-`configparser.SafeConfigParser` (removed in 3.12) breaks the import graph at
-`src/bmconfigparser.py:18`, and `src/depends.py:445` *deliberately* calls
-`sys.exit()` on any Python 3 (with status 0, which is why CI has looked green).
-Those two are a same-day fix. After that, the *receive* path is partly ported
+**crypto stack works end-to-end** on OpenSSL 3.5.7 — at analysis time the app
+**could not start**: `configparser.SafeConfigParser` (removed in 3.12) broke the
+import graph at `src/bmconfigparser.py:18`, and `src/depends.py:445`
+*deliberately* called `sys.exit()` on any Python 3 (with status 0, which is why
+CI looked green). Both are fixed — the daemon now boots and shuts down cleanly
+on 3.14 (see the [Phase 0 Report](phase-0-report.md)). Beyond that, the
+*receive* path is partly ported
 but the *send* path, message codecs, ACK validation, TLS, SOCKS/Tor, and UPnP
 have never executed under Py3 and each hits a first-call `TypeError`. The Qt GUI
 is **PyQt4** — a separate, project-sized port; the headless daemon can ship
@@ -40,13 +42,15 @@ Python-3-only first, in weeks.
 | [05 — Python 3 Migration](05-python3-migration.md) | Full Py2→3.14 incompatibility catalog + prioritized remediation roadmap |
 | [06 — Dependencies & uv](06-dependencies-and-uv.md) | Dependency inventory, per-package 3.14 assessment, C extension, concrete `pyproject.toml` + `uv` migration |
 | [07 — Security Analysis](07-security-analysis.md) | Bandit/Semgrep/pip-audit results + source review, ranked findings, tool setup |
+| [Phase 0 Report](phase-0-report.md) | **Executed 2026-08-12**: boot fixes landed + 7 additional bugs found by the verification workflow; daemon boots and shuts down cleanly on 3.14 |
 
 ## Companion deliverables (outside this directory)
 
 - **Regression test suite:** [`tests/`](../../tests/) — a two-tier characterization
-  harness (see [`tests/README.md`](../../tests/README.md)). Baseline on 3.14.6:
-  **80 passed, 21 xfailed**, where every xfail is a documented Python 3.12+
-  stdlib-removal breakage that will flip to XPASS as the port fixes it.
+  harness (see [`tests/README.md`](../../tests/README.md)). Baseline on 3.14.6
+  after Phase 0: **111 passed, 2 xfailed** (pre-Phase-0 it was 80/21; every
+  xfail is a documented stdlib-removal breakage that flips to XPASS as the
+  port fixes it).
 
 ## How this was produced
 
