@@ -62,6 +62,7 @@ For further examples please reference `.tests.test_api`.
 import base64
 import errno
 import hashlib
+import hmac
 import json
 import random
 import socket
@@ -98,14 +99,37 @@ from version import softwareVersion
 try:  # TODO: write tests for XML vulnerabilities
     from defusedxml.xmlrpc import monkey_patch
 except ImportError:
+    HAVE_DEFUSEDXML = False
     logger.warning(
         'defusedxml not available, only use API on a secure, closed network.')
 else:
+    HAVE_DEFUSEDXML = True
     monkey_patch()
+
+LOOPBACK_INTERFACES = ('127.0.0.1', '::1', 'localhost')
 
 
 str_chan = '[chan]'
 str_broadcast_subscribers = '[Broadcast subscribers]'
+
+
+def to_hex(data):
+    """Hex-encode *data* to an ASCII :class:`str`.
+
+    The API contract is a hex *string*; on Python 3 ``hexlify`` returns
+    ``bytes``, which the legacy (JSON) variant cannot serialize at all
+    and the XML-RPC variant would silently marshal as ``<base64>``.
+    """
+    if isinstance(data, str):
+        data = data.encode('utf-8', 'surrogateescape')
+    return hexlify(data).decode('ascii')
+
+
+def to_b64(data):
+    """Base64-encode *data* to an ASCII :class:`str` (JSON has no bytes)."""
+    if isinstance(data, str):
+        data = data.encode('utf-8', 'surrogateescape')
+    return base64.b64encode(data).decode('ascii')
 
 
 class ErrorCodes(type):
@@ -207,6 +231,20 @@ class singleAPI(StoppableThread):
         with `BMRPCDispatcher` dispatcher.
         """
         port = config.getint('bitmessagesettings', 'apiport')
+        interface = config.get('bitmessagesettings', 'apiinterface')
+
+        # defusedxml guards the XML parser against entity-expansion and
+        # external-entity attacks. Without it, refuse to expose the API
+        # beyond the loopback interface rather than only logging a
+        # warning at import time.
+        if not HAVE_DEFUSEDXML and interface not in LOOPBACK_INTERFACES:
+            logger.error(
+                'The API is configured to listen on %s but defusedxml is'
+                ' not installed. Refusing to expose an unprotected XML'
+                ' parser to the network: install defusedxml or set'
+                ' apiinterface to 127.0.0.1.', interface)
+            return
+
         try:
             getattr(errno, 'WSAEADDRINUSE')
         except AttributeError:
@@ -453,14 +491,27 @@ class BMXMLRPCRequestHandler(xmlrpc_server.SimpleXMLRPCRequestHandler):
 
         if 'Authorization' in self.headers:
             # handle Basic authentication
-            encstr = self.headers.get('Authorization').split()[1]
-            emailid, password = base64.b64decode(
-                encstr).decode('utf-8').split(':')
-            return (
-                emailid == config.get(
-                    'bitmessagesettings', 'apiusername'
-                ) and password == config.get(
-                    'bitmessagesettings', 'apipassword'))
+            try:
+                encstr = self.headers.get('Authorization').split()[1]
+                # RFC 7617: the password may contain colons, the user may not
+                emailid, password = base64.b64decode(
+                    encstr).decode('utf-8').split(':', 1)
+            except (IndexError, ValueError):
+                # malformed header: no credentials, not a server error
+                # (binascii.Error and UnicodeDecodeError are ValueErrors)
+                logger.warning('Malformed Authorization header')
+                time.sleep(2)
+                return False
+            # The API speaks plaintext HTTP, so close the timing oracle
+            # that a plain == comparison opens on the credentials. The
+            # bitwise & keeps both comparisons running: an `and` would
+            # reveal whether the username alone was correct.
+            return bool(
+                hmac.compare_digest(
+                    emailid, config.get('bitmessagesettings', 'apiusername'))
+                & hmac.compare_digest(
+                    password, config.get('bitmessagesettings', 'apipassword'))
+            )
         else:
             logger.warning(
                 'Authentication failed because header lacks'
@@ -520,7 +571,7 @@ class BMRPCDispatcher(object):
             'status': status,
             'addressVersion': addressVersionNumber,
             'streamNumber': streamNumber,
-            'ripe': base64.b64encode(ripe)
+            'ripe': to_b64(ripe)
         } if self._method == 'decodeAddress' else (
             status, addressVersionNumber, streamNumber, ripe)
 
@@ -531,11 +582,11 @@ class BMRPCDispatcher(object):
         subject = shared.fixPotentiallyInvalidUTF8Data(subject)
         message = shared.fixPotentiallyInvalidUTF8Data(message)
         return {
-            'msgid': hexlify(msgid),
+            'msgid': to_hex(msgid),
             'toAddress': toAddress,
             'fromAddress': fromAddress,
-            'subject': base64.b64encode(subject),
-            'message': base64.b64encode(message),
+            'subject': to_b64(subject),
+            'message': to_b64(message),
             'encodingType': encodingtype,
             'receivedTime': received,
             'read': read
@@ -548,15 +599,15 @@ class BMRPCDispatcher(object):
         subject = shared.fixPotentiallyInvalidUTF8Data(subject)
         message = shared.fixPotentiallyInvalidUTF8Data(message)
         return {
-            'msgid': hexlify(msgid),
+            'msgid': to_hex(msgid),
             'toAddress': toAddress,
             'fromAddress': fromAddress,
-            'subject': base64.b64encode(subject),
-            'message': base64.b64encode(message),
+            'subject': to_b64(subject),
+            'message': to_b64(message),
             'encodingType': encodingtype,
             'lastActionTime': lastactiontime,
             'status': status,
-            'ackData': hexlify(ackdata)
+            'ackData': to_hex(ackdata)
         }
 
     @staticmethod
@@ -565,7 +616,7 @@ class BMRPCDispatcher(object):
             "SELECT label, address FROM %slist WHERE enabled = 1" % kind
         )
         data = [
-            {'label': base64.b64encode(
+            {'label': to_b64(
                 shared.fixPotentiallyInvalidUTF8Data(label)),
              'address': address} for label, address in queryreturn
         ]
@@ -613,7 +664,7 @@ class BMRPCDispatcher(object):
             streamNumber = decodeAddress(address)[2]
             label = self.config.get(address, 'label')
             if self._method == 'listAddresses2':
-                label = base64.b64encode(label)
+                label = to_b64(label)
             data.append({
                 'label': label,
                 'address': address,
@@ -638,7 +689,7 @@ class BMRPCDispatcher(object):
         for label, address in queryreturn:
             label = shared.fixPotentiallyInvalidUTF8Data(label)
             data.append({
-                'label': base64.b64encode(label),
+                'label': to_b64(label),
                 'address': address
             })
         return {'addresses': data}
@@ -1021,7 +1072,7 @@ class BMRPCDispatcher(object):
             "SELECT msgid FROM inbox where folder='inbox' ORDER BY received")
 
         return {"inboxMessageIds": [
-            {'msgid': hexlify(msgid)} for msgid, in queryreturn
+            {'msgid': to_hex(msgid)} for msgid, in queryreturn
         ]}
 
     @command('getInboxMessageById', 'getInboxMessageByID')
@@ -1092,7 +1143,7 @@ class BMRPCDispatcher(object):
             " ORDER BY lastactiontime"
         )
         return {"sentMessageIds": [
-            {'msgid': hexlify(msgid)} for msgid, in queryreturn
+            {'msgid': to_hex(msgid)} for msgid, in queryreturn
         ]}
 
     # after some time getInboxMessagesByAddress should be removed
@@ -1248,7 +1299,7 @@ class BMRPCDispatcher(object):
             toAddress, toLabel, fromAddress, subject, message, ackdata)))
         queues.workerQueue.put(('sendmessage', toAddress))
 
-        return hexlify(ackdata)
+        return to_hex(ackdata)
 
     @command('sendBroadcast')
     def HandleSendBroadcast(
@@ -1289,7 +1340,7 @@ class BMRPCDispatcher(object):
             toAddress, toLabel, fromAddress, subject, message, ackdata)))
         queues.workerQueue.put(('sendbroadcast', ''))
 
-        return hexlify(ackdata)
+        return to_hex(ackdata)
 
     @command('getStatus')
     def HandleGetStatus(self, ackdata):
@@ -1363,7 +1414,7 @@ class BMRPCDispatcher(object):
         for label, address, enabled in queryreturn:
             label = shared.fixPotentiallyInvalidUTF8Data(label)
             data.append({
-                'label': base64.b64encode(label),
+                'label': to_b64(label),
                 'address': address,
                 'enabled': enabled == 1
             })
@@ -1428,7 +1479,7 @@ class BMRPCDispatcher(object):
             'Broadcasting inv for msg(API disseminatePreEncryptedMsg'
             ' command): %s', hexlify(inventoryHash))
         invQueue.put((toStreamNumber, inventoryHash))
-        return hexlify(inventoryHash).decode()
+        return to_hex(inventoryHash)
 
     @command('trashSentMessageByAckData')
     def HandleTrashSentMessageByAckDAta(self, ackdata):
@@ -1520,7 +1571,7 @@ class BMRPCDispatcher(object):
         queryreturn = sqlQuery(
             "SELECT payload FROM inventory WHERE tag = ?", requestedHash)
         return {"receivedMessageDatas": [
-            {'data': hexlify(payload)} for payload, in queryreturn
+            {'data': to_hex(payload)} for payload, in queryreturn
         ]}
 
     @command('clientStatus')
@@ -1632,13 +1683,13 @@ class BMRPCDispatcher(object):
             if 'argument' not in str(e):
                 raise APIError(21, msg)
             argcount = len(params)
-            maxcount = func.func_code.co_argcount
+            maxcount = func.__code__.co_argcount
             if argcount > maxcount:
                 msg = (
                     'Command %s takes at most %s parameters (%s given)'
                     % (method, maxcount, argcount))
             else:
-                mincount = maxcount - len(func.func_defaults or [])
+                mincount = maxcount - len(func.__defaults__ or [])
                 if argcount < mincount:
                     msg = (
                         'Command %s takes at least %s parameters (%s given)'

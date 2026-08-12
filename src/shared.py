@@ -149,10 +149,18 @@ def reloadBroadcastSendersForWhichImWatching():
 
 
 def fixPotentiallyInvalidUTF8Data(text):
-    """Sanitise invalid UTF-8 strings"""
-    try:
-        text.decode('utf-8')
+    """Sanitise invalid UTF-8 data, returning text.
+
+    Values arrive either as ``bytes`` (BLOB columns, freshly decrypted
+    payloads) or as ``str`` (TEXT columns) — on Python 3 the old
+    unconditional ``text.decode('utf-8')`` raised ``AttributeError`` for
+    the latter, which broke every API method that reports a subject, a
+    message body or a label.
+    """
+    if isinstance(text, str):
         return text
+    try:
+        return text.decode('utf-8')
     except UnicodeDecodeError:
         return 'Part of the message is corrupt. The message cannot be' \
             ' displayed the normal way.\n\n' + repr(text)

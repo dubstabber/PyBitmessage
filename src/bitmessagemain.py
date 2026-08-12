@@ -309,7 +309,12 @@ class Main(object):
             parentPid = os.getpid()
             state.thisapp.lock()  # relock
 
-        os.umask(0)
+        # A daemon traditionally clears the umask, but everything this
+        # process creates afterwards is private: messages.dat holds the
+        # decrypted messages and the private keys, knownnodes.dat is
+        # rewritten continuously. With umask(0) they were created 644 and
+        # 666 respectively, world-readable on a shared host.
+        os.umask(0o077)
         try:
             os.setsid()
         except AttributeError:
