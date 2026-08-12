@@ -3,6 +3,7 @@ Module for Proof of Work using OpenCL
 """
 import logging
 import os
+from binascii import unhexlify
 from struct import pack
 
 import paths
@@ -39,7 +40,9 @@ def initCL():
     ctx = False
     try:
         # pylint: disable=no-member
-        hash_dt = numpy.dtype([('target', numpy.uint64), ('v', numpy.str_, 73)])
+        # bytes_, not str_: the 'v' field holds the raw 72-byte hash buffer
+        # handed to the OpenCL kernel (py2's numpy.str_ was byte data).
+        hash_dt = numpy.dtype([('target', numpy.uint64), ('v', numpy.bytes_, 73)])
         try:
             for platform in cl.get_platforms():
                 gpus.extend(platform.get_devices(device_type=cl.device_type.GPU))
@@ -83,7 +86,7 @@ def do_opencl_pow(hash_, target):
         return output[0][0]
 
     data = numpy.zeros(1, dtype=hash_dt, order='C')
-    data[0]['v'] = ("0000000000000000" + hash_).decode("hex")
+    data[0]['v'] = unhexlify("0000000000000000" + hash_)
     data[0]['target'] = target
 
     hash_buf = cl.Buffer(ctx, cl.mem_flags.READ_ONLY | cl.mem_flags.COPY_HOST_PTR, hostbuf=data)

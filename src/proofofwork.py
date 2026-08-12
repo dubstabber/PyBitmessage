@@ -10,6 +10,7 @@ import subprocess  # nosec B404
 import sys
 import tempfile
 import time
+from binascii import hexlify
 from struct import pack, unpack
 
 import highlevelcrypto
@@ -27,6 +28,17 @@ from tr import _translate
 
 BITMSGLIB = 'bitmsghash.so'
 BMPOW = None
+
+
+class PoWInterrupted(Exception):
+    """
+    Raised when a proof of work calculation is interrupted by app shutdown.
+
+    Historically this was ``StopIteration``, which PEP 479 turns into a
+    ``RuntimeError`` inside any generator and which the ``for``/iterator
+    machinery can swallow silently -- an interrupt must never be mistaken
+    for loop exhaustion.
+    """
 
 
 class LogOutput(object):  # pylint: disable=too-few-public-methods
@@ -120,7 +132,7 @@ def _doSafePoW(target, initialHash):
         nonce += 1
         trialValue = trial_value(nonce, initialHash)
     if state.shutdown != 0:
-        raise StopIteration("Interrupted")
+        raise PoWInterrupted("Interrupted")
     logger.debug('Safe PoW done')
     return trialValue, nonce
 
@@ -128,15 +140,24 @@ def _doSafePoW(target, initialHash):
 def _doFastPoW(target, initialHash):
     # pylint:disable=bare-except
     logger.debug('Fast PoW start')
-    from multiprocessing import Pool, cpu_count
+    import multiprocessing
     try:
-        pool_size = cpu_count()
+        pool_size = multiprocessing.cpu_count()
     except:  # noqa:E722
         pool_size = 4
     maxCores = config.safeGetInt('bitmessagesettings', 'maxcores', 99999)
     pool_size = min(pool_size, maxCores)
 
-    pool = Pool(processes=pool_size)
+    try:
+        # Python 3.14 no longer defaults to fork on Linux; the other start
+        # methods re-import the whole application graph in every worker,
+        # which is slow and can deadlock against a partially initialized
+        # app. Keep the py2-era fork semantics where the platform has it.
+        mp_context = multiprocessing.get_context('fork')
+    except ValueError:
+        mp_context = multiprocessing.get_context()
+
+    pool = mp_context.Pool(processes=pool_size)
     result = []
     for i in range(pool_size):
         result.append(pool.apply_async(
@@ -149,7 +170,7 @@ def _doFastPoW(target, initialHash):
                 pool.join()
             except:  # nosec B110 # noqa:E722
                 pass
-            raise StopIteration("Interrupted")
+            raise PoWInterrupted("Interrupted")
         for i in range(pool_size):
             if result[i].ready():
                 try:
@@ -157,7 +178,7 @@ def _doFastPoW(target, initialHash):
                 except AssertionError:
                     pool.terminate()
                     pool.join()
-                    raise StopIteration("Interrupted")
+                    raise PoWInterrupted("Interrupted")
                 result = result[i].get()
                 pool.terminate()
                 pool.join()
@@ -177,14 +198,14 @@ def _doCPoW(target, initialHash):
 
     trialValue = trial_value(nonce, initialHash)
     if state.shutdown != 0:
-        raise StopIteration("Interrupted")
+        raise PoWInterrupted("Interrupted")
     logger.debug('C PoW done')
     return trialValue, nonce
 
 
 def _doGPUPoW(target, initialHash):
     logger.debug('GPU PoW start')
-    nonce = openclpow.do_opencl_pow(initialHash.encode("hex"), target)
+    nonce = openclpow.do_opencl_pow(hexlify(initialHash).decode(), target)
     trialValue = trial_value(nonce, initialHash)
     if trialValue > target:
         deviceNames = ", ".join(gpu.name for gpu in openclpow.enabledGpus)
@@ -202,7 +223,7 @@ def _doGPUPoW(target, initialHash):
         openclpow.enabledGpus = []
         raise RuntimeError("GPU did not calculate correctly.")
     if state.shutdown != 0:
-        raise StopIteration("Interrupted")
+        raise PoWInterrupted("Interrupted")
     logger.debug('GPU PoW done')
     return trialValue, nonce
 
@@ -297,7 +318,7 @@ def run(target, initialHash):
     """Run the proof of work calculation"""
 
     if state.shutdown != 0:
-        raise StopIteration("Interrupted")
+        raise PoWInterrupted("Interrupted")
     target = int(target)
     if openclpow.openclEnabled():
         return _doGPUPoW(target, initialHash)
@@ -365,7 +386,7 @@ def init():
             logger.info('Loaded C PoW DLL (stdcall) %s', BITMSGLIB)
             BMPOW = bso.BitmessagePOW
             BMPOW.restype = ctypes.c_ulonglong
-            _doCPoW(2**63, "")
+            _doCPoW(2**63, b"")
             logger.info(
                 'Successfully tested C PoW DLL (stdcall) %s', BITMSGLIB)
         except ValueError:
@@ -376,7 +397,7 @@ def init():
                 logger.info('Loaded C PoW DLL (cdecl) %s', BITMSGLIB)
                 BMPOW = bso.BitmessagePOW
                 BMPOW.restype = ctypes.c_ulonglong
-                _doCPoW(2**63, "")
+                _doCPoW(2**63, b"")
                 logger.info(
                     'Successfully tested C PoW DLL (cdecl) %s', BITMSGLIB)
             except Exception as e:

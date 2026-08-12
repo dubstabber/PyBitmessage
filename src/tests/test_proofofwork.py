@@ -91,7 +91,7 @@ class TestProofofwork(TestProofofworkBase):
                 singleWorker._doPOWDefaults(payload, TTL, log_time=True)))
         self.assertEqual(cm.output[2][:22], 'INFO:default:PoW took ')
 
-        with self.assertRaises(StopIteration):
+        with self.assertRaises(proofofwork.PoWInterrupted):
             self.state.shutdown = 1
             proofofwork.calculate(payload, TTL)
 

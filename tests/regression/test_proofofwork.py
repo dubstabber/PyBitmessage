@@ -116,3 +116,27 @@ def test_real_proofofwork_module_matches_reference():
     assert proofofwork.trial_value(7, initial_hash) == _trial_value(7, initial_hash)
     assert proofofwork.getTarget(1000, 100_000, 1000, 1000) == \
         _get_target(1000, 100_000, 1000, 1000)
+
+
+def test_shutdown_interrupt_uses_dedicated_exception():
+    """
+    A PoW interrupt must raise ``PoWInterrupted``, never ``StopIteration``:
+    PEP 479 converts a stray ``StopIteration`` inside any generator into a
+    ``RuntimeError``, and iterator machinery can swallow it as loop
+    exhaustion.
+    """
+    import proofofwork  # noqa: PLC0415 - intentionally deferred
+    import state  # noqa: PLC0415
+
+    assert not issubclass(proofofwork.PoWInterrupted, StopIteration)
+
+    initial_hash = highlevelcrypto.double_sha512(b"interrupt check")
+    old_shutdown = state.shutdown
+    state.shutdown = 1
+    try:
+        with pytest.raises(proofofwork.PoWInterrupted):
+            proofofwork._doSafePoW(2 ** 60, initial_hash)
+        with pytest.raises(proofofwork.PoWInterrupted):
+            proofofwork.run(2 ** 60, initial_hash)
+    finally:
+        state.shutdown = old_shutdown
