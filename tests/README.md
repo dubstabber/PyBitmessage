@@ -56,11 +56,18 @@ without installing the package (any env with the dev deps will do).
 ## Baseline (Python 3.14.6, OpenSSL 3.5.7, 2026-08)
 
 ```
-290 passed, 1 xfailed        # after Phase 3 (dependencies & uv) landed
+352 passed, 1 xfailed        # during Phase 4 (API hardening + Tor)
 ```
 
-One test is marked `slow` (it starts a real daemon to prove foreground
-shutdown handles SIGTERM); deselect it with `-m 'not slow'`.
+Two markers gate the tests that need more than a Python interpreter:
+
+* `slow` — starts a real daemon (foreground SIGTERM shutdown, daemon-mode
+  file permissions). Deselect with `-m 'not slow'`.
+* `tor` — needs a real `tor` binary and the `tor` extra, and is skipped
+  unless `PYBITMESSAGE_TEST_TOR=1` is set, so CI stays hermetic::
+
+      uv sync --extra tor
+      PYBITMESSAGE_TEST_TOR=1 uv run pytest tests/ -m tor
 
 The Phase 2 baseline was `257 passed, 2 xfailed`, Phase 1 was
 `187 passed, 2 xfailed` and Phase 0 was `111 passed, 2 xfailed`.
@@ -73,8 +80,11 @@ loader characterization (importlib.metadata port), the OS thread-naming
 tests (python_prctl drop), the packaging/checkdeps guards, the API
 response-marshalling tests (the `jsonrpclib-pelix` str/bytes break) and
 the foreground-shutdown test, and retired the vendored-umsgpack xfail by
-deleting the fallback and making msgpack a hard dependency (see
-`docs/modernization/phase-{1,2,3}-report.md`).
+deleting the fallback and making msgpack a hard dependency. Phase 4 added
+the API hardening and encoding suites (found by driving a live daemon's
+API), the onion addressing guards, the proxy-configuration tests and the
+opt-in live Tor suite (see `docs/modernization/phase-{1,2,3}-report.md`
+and `PLAN.md`).
 
 Pre-Phase-0 baseline was `80 passed, 21 xfailed`; the Phase 0 boot fixes
 (`SafeConfigParser` → `ConfigParser`, `distutils` removal, the Py3 exit gate,
