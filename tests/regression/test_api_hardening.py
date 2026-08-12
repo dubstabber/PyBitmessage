@@ -271,3 +271,71 @@ def test_daemon_mode_creates_private_files(tmp_path):
             time.sleep(5)
         except Exception:  # noqa
             pass
+
+
+# --------------------------------------------------------------------------- #
+# disseminatePubkey: object parsing and PoW target                            #
+# --------------------------------------------------------------------------- #
+def _pubkey_object(expires=None, object_type=1, stream=b'\x01'):
+    """A protocol-v3 object header plus some pubkey-shaped body"""
+    import time as _time
+    from struct import pack
+    expires = expires or int(_time.time()) + 28 * 24 * 3600
+    return (pack('>Q', expires) + pack('>I', object_type)
+            + b'\x02' + stream + b'\x00\x00\x00\x01'
+            + b'\x11' * 64 + b'\x22' * 64)
+
+
+def test_pubkey_stream_is_read_with_the_canonical_parser():
+    """The hand-rolled reader predated the v3 object header.
+
+    It skipped the time field but not the 4-byte object type, and its
+    "8 byte time?" test compared a bytes slice with a str literal, which
+    is always False on Python 3 — so the stream number came out as
+    garbage (161 was measured) and the object was announced on a stream
+    nobody serves.
+    """
+    import protocol
+    payload = b'\x00' * 8 + _pubkey_object()        # prepend a nonce
+    object_type, stream, _ = protocol.decodeObjectParameters(payload)
+    assert object_type == protocol.OBJECT_PUBKEY
+    assert stream == 1
+
+
+def test_pubkey_pow_target_matches_the_network_check():
+    """PoW was done with ttl=0, i.e. an easier target than peers require.
+
+    getTarget/isProofOfWorkSufficient must agree, or every disseminated
+    pubkey is rejected by the network while looking fine locally.
+    """
+    import time as _time
+    from struct import pack
+
+    import defaults
+    import proofofwork
+    import protocol
+
+    body = _pubkey_object()
+    expires, = __import__('struct').unpack('>Q', body[:8])
+    ttl = expires - int(_time.time())
+    api_target = proofofwork.getTarget(
+        len(body), ttl,
+        defaults.networkDefaultProofOfWorkNonceTrialsPerByte,
+        defaults.networkDefaultPayloadLengthExtraBytes)
+
+    # what protocol.isProofOfWorkSufficient will demand of the same object
+    full = pack('>Q', 0) + body
+    network_target = 2 ** 64 // (
+        defaults.networkDefaultProofOfWorkNonceTrialsPerByte * (
+            len(full) + defaults.networkDefaultPayloadLengthExtraBytes
+            + ((ttl * (len(full)
+                       + defaults.networkDefaultPayloadLengthExtraBytes))
+               // (2 ** 16))))
+    assert api_target == network_target
+    # the old ttl=0 target was strictly easier, which is the bug
+    old_target = proofofwork.getTarget(
+        len(body), 0,
+        defaults.networkDefaultProofOfWorkNonceTrialsPerByte,
+        defaults.networkDefaultPayloadLengthExtraBytes)
+    assert old_target > network_target
+    assert protocol is not None

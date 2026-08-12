@@ -69,7 +69,7 @@ import socket
 import subprocess  # nosec B404
 import time
 from binascii import hexlify, unhexlify
-from struct import pack, unpack
+from struct import error, pack, unpack
 
 import six
 from six.moves import configparser, http_client, queue, xmlrpc_server
@@ -1557,12 +1557,23 @@ class BMRPCDispatcher(object):
         # of the Bitmessage network as if it had generated the pubkey object
         # itself. Please do not yet add this to the api doc.
         payload = self._decode(payload, "hex")
+        # 8 bytes of expiry plus a 4-byte object type is the floor for
+        # anything that can be parsed below; without this an empty string
+        # produced an 8-byte "object" that was inserted into the
+        # inventory and announced to peers.
+        if len(payload) < 12:
+            raise APIError(28, 'Invalid parameter: pubkey object too short')
+        expiresTime, = unpack('>Q', payload[:8])
 
-        # Let us do the POW. The legacy pubkey formula has no TTL term,
-        # which is exactly getTarget with ttl=0 -- reuse it so the target
-        # stays the floored integer the network's PoW check expects.
+        # Do the PoW against the *same* target the network will check
+        # (protocol.isProofOfWorkSufficient): that derives the TTL from
+        # the object's own expiry, so passing ttl=0 here made the target
+        # easier than required and every peer rejected the result.
+        TTL = expiresTime - int(time.time())
+        if TTL < 300:
+            TTL = 300
         target = proofofwork.getTarget(
-            len(payload), 0,
+            len(payload), TTL,
             networkDefaultProofOfWorkNonceTrialsPerByte,
             networkDefaultPayloadLengthExtraBytes)
         logger.info('(For pubkey message via API) Doing proof of work...')
@@ -1574,28 +1585,37 @@ class BMRPCDispatcher(object):
         )
         payload = pack('>Q', nonce) + payload
 
-        pubkeyReadPosition = 8  # bypass the nonce
-        if payload[pubkeyReadPosition:pubkeyReadPosition + 4] == \
-                '\x00\x00\x00\x00':  # if this pubkey uses 8 byte time
-            pubkeyReadPosition += 8
-        else:
-            pubkeyReadPosition += 4
-        addressVersionLength = decodeVarint(
-            payload[pubkeyReadPosition:pubkeyReadPosition + 10])[1]
-        pubkeyReadPosition += addressVersionLength
-        pubkeyStreamNumber = decodeVarint(
-            payload[pubkeyReadPosition:pubkeyReadPosition + 10])[0]
+        # Read the stream with the same parser the network stack uses.
+        # The hand-rolled one here predated the protocol-v3 object header:
+        # it skipped the time field but not the 4-byte object type, and
+        # its "does this use an 8 byte time" test compared a bytes slice
+        # against a str literal -- always False on py3. Between them the
+        # stream number came out as garbage (161 in one measurement), so
+        # the object was announced on a stream nobody serves.
+        try:
+            objectType, pubkeyStreamNumber, _ = \
+                protocol.decodeObjectParameters(payload)
+        except (error, IndexError, ValueError):
+            raise APIError(28, 'Invalid parameter: cannot parse pubkey object')
+        if objectType != protocol.OBJECT_PUBKEY:
+            raise APIError(
+                28, 'Invalid parameter: object type %i is not a pubkey'
+                % objectType)
+        if pubkeyStreamNumber < 1:
+            raise APIError(
+                28, 'Invalid parameter: pubkey object has no stream number')
         inventoryHash = calculateInventoryHash(payload)
-        objectType = 1  # .. todo::: support v4 pubkeys
-        TTL = 28 * 24 * 60 * 60
         state.Inventory[inventoryHash] = (
+            # the object's own expiry, not a fresh 28 days: the two
+            # disagreed, so the row outlived the PoW it was made with
             objectType, pubkeyStreamNumber, payload,
-            int(time.time()) + TTL, b''  # tag must be bytes for sqlite
+            expiresTime, b''  # tag must be bytes for sqlite
         )
         logger.info(
             'broadcasting inv within API command disseminatePubkey with'
             ' hash: %s', hexlify(inventoryHash))
         invQueue.put((pubkeyStreamNumber, inventoryHash))
+        return to_hex(inventoryHash)
 
     @command(
         'getMessageDataByDestinationHash', 'getMessageDataByDestinationTag')
