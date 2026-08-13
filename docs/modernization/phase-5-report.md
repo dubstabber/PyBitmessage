@@ -132,10 +132,19 @@ something *adjacent* to the claim, reported as if it measured the claim.
 | identicon rendering "identical" at `penwidth=0` | nothing — it was reasoned, not measured; and the later "0 pixels differ" check ran against stale bytecode |
 | `QMessageBox(…, Yes, No)` renders one button | the **4-argument** overload (`buttons=Yes`, no `defaultButton`) — a different call |
 | `-t` creates "no `QApplication`" | that no *`QApplication` of mine* appeared — a `TestApp` one does |
+| the portable-mode fix was correct | that it no longer raised — it had started **deleting the config it just wrote** |
 
 None of these were careless in the moment; each had a command and an output
 behind it. That is exactly why the pattern is worth naming: the failure is not
 "didn't check", it is "checked the neighbour".
+
+The fourth is the one that matters most, and it is a different failure: the
+portable-mode repair **replaced a loud `TypeError` with silent data loss**. It
+passed every gate — 504 tests, lint, bandit — because nothing exercises that
+branch, and it destroys the user's message store. The lesson is not about
+measurement but about scope: a fix to a data-moving code path with no test
+coverage deserved a harness *before* it was committed, not after the review
+caught it. See PLAN.md's backlog, which now opens with that gap.
 
 1. **The identicon parity claim was false.** The foundation commit changed the
    patch-outline pen and asserted, in a code comment *and* a commit message, that
