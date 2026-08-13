@@ -26,7 +26,7 @@
          <string/>
         </property>
         <property name="pixmap">
-         <pixmap>newPrefix:images/redicon.png</pixmap>
+         <pixmap>../images/redicon.png</pixmap>
         </property>
        </widget>
       </item>
@@ -43,7 +43,7 @@
          <string/>
         </property>
         <property name="pixmap">
-         <pixmap>newPrefix:images/yellowicon.png</pixmap>
+         <pixmap>../images/yellowicon.png</pixmap>
         </property>
        </widget>
       </item>
@@ -86,7 +86,7 @@
          <string/>
         </property>
         <property name="pixmap">
-         <pixmap>newPrefix:images/greenicon.png</pixmap>
+         <pixmap>../images/greenicon.png</pixmap>
         </property>
        </widget>
       </item>

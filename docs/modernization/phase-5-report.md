@@ -17,8 +17,8 @@ The desktop app runs again on **PyQt6 6.11 / Qt 6.11 / Python 3.14**.
 | `grep -rn 'PyQt4\|PyQt5' src/` | clean (only test prose explaining the old API) |
 | Python-2 constructs in `src/bitmessageqt/` | clean |
 | all 23 submodules import via the real package `__init__` | 23/23 |
-| daemon suite `uv run pytest tests/` | **476 passed, 5 skipped** |
-| GUI suite `pytest src/bitmessageqt/tests/` | **79 passed** |
+| daemon suite `uv run pytest tests/` | **504 passed, 4 skipped** |
+| GUI suite `pytest src/bitmessageqt/tests/` | **85 passed** |
 | `flake8 src` / `pycodestyle src` / `bandit` | clean — **now gating `bitmessageqt` and `plugins`** |
 | daemon `-f` + SIGTERM | clean shutdown |
 | `bitmessagemain.py -t` | runs again: **106 tests, all 88 GUI tests passing** (3 core failures, proven pre-existing against `d21abde`) |
@@ -57,7 +57,6 @@ entirely independent of Qt. A file could be perfect PyQt6 and still not import.
 | defect | consequence |
 |---|---|
 | `__init__.py:802` connected `SIGNAL("rerender**Messge**listToLabels()")` | a typo. `api.py:806,818,1136` really do queue `rerenderMessagelistToLabels`, so **every address-book label change made through the API silently failed to re-render the GUI's message lists**. New-style signals make the typo an `AttributeError` at wiring time instead of a no-op. |
-| `QMessageBox.question(parent, title, text, Yes, No)` at **7 sites** | renders a **Yes-only dialog with no escape button** — the user cannot decline. Four were destructive: delete an old v1 address, delete all trashed messages, remove an avatar, overwrite an avatar/notification sound. Found by an AST pass that classified all 27 call sites by whether the 4th argument is a `BinOp`; an eyeball grep had found only 4, missing `click_actionDeleteAllTrashedMessages` because it was wrapped across lines differently. **Provenance honestly unknown:** Qt 4.2+ already had the `(buttons, defaultButton)` signature, and PyQt4 *also* carried the obsolete Qt3 3-button overload, so whether these bound to the modern or the legacy form depends on PyQt4's overload resolution — untestable here. Either a long-standing latent bug or a port regression; the fix is identical either way. |
 | `networkstatus.py` rendered the peer user agent with `"%s" % c.userAgent` | `bmproto` keeps it as raw wire **bytes**, so the peers table showed `b'/PyBitmessage:0.6.3.2/'`. Same class as the reprs Phase 4.8 swept, different source — grepping for `str(QByteArray)` would never have found it. |
 | `QValidator.validate()` returning the Qt4 2-tuple | **aborts the interpreter** (exit 134), and only when Qt calls it — i.e. the first keystroke. Passes every import and construction check first. |
 | PyQt6 sip classes cooperate with the MRO | `QDialog.__init__` now chains into a mixin's `__init__` where PyQt4 never did, breaking `AddAddressDialog`/`NewSubscriptionDialog` in their constructors. |
@@ -66,6 +65,22 @@ entirely independent of Qt. A file could be perfect PyQt6 and still not import.
 | `hashlib.md5(str)` in `utils.py`; `QPen(color, Qt.NoPen)` in `qidenticon.py` | a Py3 `TypeError` on every identicon; and a pen call that was silently binding the *width* overload. |
 | `networkstatus.py:243` `/ 2` | printed `Inventory lookups per second: 3.5`. |
 | `tr.TranslatedString._arg` protected by match *start* only | `"%%1".arg("5")` → `"%5"`, then the next `.arg()` re-ate the digit it had just written. |
+
+### Claimed and RETRACTED
+
+**`QMessageBox.question(parent, title, text, Yes, No)` was not broken.** This was
+written up as a headline defect — 7 sites, 4 of them destructive prompts the user
+supposedly could not decline. The adversarial review refuted it and I reproduced
+the refutation: Qt6 still carries the Qt-4.0/4.1 source-compat branch in
+`showNewMessageBox`, so the 5-argument form renders `['&Yes', '&No']` with default
+`&No`, identical to the prescribed form. The "verification" behind the original
+claim measured the **4-argument** call (`buttons=Yes`, no `defaultButton`) — a
+different overload — and generalised from it.
+
+The rewrite to `(Yes | No, No)` was kept as hardening: explicit, not reliant on a
+deprecated compat shim, behaviourally identical. But the defect was invented, and
+this is the second time in one phase that a confident claim of mine rested on
+measuring the wrong thing.
 
 ### Fixed separately, each in its own commit (droppable)
 

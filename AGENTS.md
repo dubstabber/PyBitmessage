@@ -8,13 +8,13 @@ to. `CLAUDE.md` imports this file.
 
 PyBitmessage is a **headless P2P messaging daemon** (the Bitmessage protocol:
 encrypted, decentralized, metadata-minimizing) running on **Python 3.14**. It
-ships with an optional **Qt GUI** (`src/bitmessageqt/`, still PyQt4 — mid-port)
+ships with an optional **Qt GUI** (`src/bitmessageqt/`, PyQt6 since Phase 5)
 and a **curses** UI. Proof-of-work is a vendored C extension (`src/bitmsghash`);
 networking is a vendored `asyncore` fork (`src/network`); crypto is a `ctypes`
 binding to OpenSSL (`src/pyelliptic`).
 
 The repo is in a **Python 2 → 3.14 modernization** (plus security hardening and a
-move to `uv`). Phases 0–4 are complete. **Read `docs/modernization/PLAN.md`
+move to `uv`). Phases 0–5 are complete. **Read `docs/modernization/PLAN.md`
 first** — it is the living plan: goals, current state, decisions already made
 (do not re-litigate), and the traps that cost an hour each.
 
@@ -34,8 +34,9 @@ Tooling is **`uv`, not `pip`** (a lockfile-driven env; `setup.py` builds only th
 C extension). Common commands:
 
 ```bash
-uv sync --group dev                        # env from uv.lock (+ --extra json / --extra tor)
-uv run pytest tests/                        # regression suite — expect 393 passed, 0 xfailed
+uv sync --group dev --extra qt              # env from uv.lock (+ --extra json / tor)
+uv run pytest tests/                        # regression suite — expect 504 passed, 4 skipped
+QT_QPA_PLATFORM=offscreen uv run pytest src/bitmessageqt/tests/   # GUI suite — 85 passed
 uv run pytest tests/ -m 'not slow'          # skip tests that start a real daemon
 PYBITMESSAGE_TEST_TOR=1 uv run pytest tests/ -m tor   # opt-in live-Tor tests (need tor + --extra tor)
 

@@ -633,8 +633,14 @@ class SettingsDialog(QtWidgets.QDialog):
             # that we should...
             # Write the keys.dat file to disk in the new location
             sqlStoredProcedure('movemessagstoprog')
-            with open(paths.lookupExeFolder() + 'keys.dat', 'wb') as configfile:
-                self.config.write(configfile)
+            # configparser.write() needs a TEXT handle: 'wb' was fine under
+            # Python 2 and is a hard TypeError under 3. The branch was dead
+            # until this port -- settings.py could not even import without
+            # PyQt4 -- so enabling portable mode would have raised here.
+            # The mirror branch below already does the same thing correctly
+            # via config.save(), which also writes 0600.
+            state.appdata = paths.lookupExeFolder()
+            self.config.save()
             # Write the knownnodes.dat file to disk in the new location
             knownnodes.saveKnownNodes(paths.lookupExeFolder())
             os.remove(state.appdata + 'keys.dat')

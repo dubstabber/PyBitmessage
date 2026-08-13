@@ -20,7 +20,7 @@
 	  <string notr="true"/>
 	</property>
 	<property name="pixmap">
-	  <pixmap>newPrefix:images/can-icon-24px.png</pixmap>
+	  <pixmap>../images/can-icon-24px.png</pixmap>
 	</property>
 	<property name="alignment">
 	  <set>Qt::AlignCenter</set>

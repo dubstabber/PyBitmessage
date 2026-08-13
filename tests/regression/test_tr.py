@@ -87,6 +87,12 @@ def test_translate_gui_mode_actually_consults_qt(monkeypatch):
     if not os.path.isfile(catalog):
         pytest.skip('shipped de catalog not present')
 
+    # Qt aborts the *interpreter* (qFatal, exit 134) rather than raising if
+    # it cannot open a display, so on a headless host an unguarded
+    # QApplication here takes the whole pytest run down instead of failing
+    # one test. The daemon suite is documented as a bare `pytest tests/`,
+    # so it must not assume a display exists.
+    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     translator = QtCore.QTranslator()
     assert translator.load(catalog), catalog

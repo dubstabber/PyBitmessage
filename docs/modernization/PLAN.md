@@ -47,7 +47,7 @@ builds and runs: `MyForm` constructs with all six tabs, the promoted widgets
 `UISignalQueue` command round-trips to its slot. It was three ports in one —
 PyQt4→PyQt6, Python 2→3, and Python-2 implicit-relative imports → explicit
 relative. `grep -rn 'PyQt4\|PyQt5' src/` is clean outside test prose. Suites:
-**476 daemon + 79 GUI**, with `flake8`/`pycodestyle`/`bandit` now gating
+**504 daemon + 85 GUI**, with `flake8`/`pycodestyle`/`bandit` now gating
 `bitmessageqt` and `plugins` too. Full detail in
 [phase-5-report.md](phase-5-report.md); the idiom/API contract everything was
 built to is [gui-port-contracts.md](gui-port-contracts.md).
@@ -90,7 +90,7 @@ config-gated optional feature rather than porting it to `aiosmtpd`.
 
 ```bash
 uv sync --group dev --extra qt      # environment from uv.lock (+ --extra json / qt / tor)
-uv run pytest tests/                # regression suite (476 passed, 5 skipped)
+uv run pytest tests/                # regression suite (504 passed, 4 skipped)
 QT_QPA_PLATFORM=offscreen uv run pytest src/bitmessageqt/tests/   # GUI suite (79 passed)
 uv run pytest tests/ -m 'not slow'  # skip the tests that start a real daemon
 PYBITMESSAGE_TEST_TOR=1 uv run pytest tests/ -m tor   # needs tor + the tor extra

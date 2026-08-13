@@ -2121,7 +2121,13 @@ class MyForm(settingsmixin.SMainWindow):
         be a better use of time to support message continuation so that
         users can send messages of any length.
         """  # pylint: disable=pointless-string-statement
-        if len(message) > (2 ** 18 - 500):
+        # BYTES, not characters. Under Python 2 `message` was a byte str
+        # (str(...toPlainText().toUtf8())), so len() was a byte count and
+        # this guard matched the "2^18 bytes" it documents. PyQt6 hands
+        # back str, so len() would count codepoints and a message of
+        # non-ASCII text up to ~2x over the limit would sail past the
+        # check and be rejected later, deeper in, by the daemon.
+        if len(message.encode('utf-8', 'replace')) > (2 ** 18 - 500):
             QtWidgets.QMessageBox.about(
                 self, _translate("MainWindow", "Message too long"),
                 _translate(

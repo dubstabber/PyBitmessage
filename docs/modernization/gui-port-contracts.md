@@ -276,33 +276,39 @@ Rules:
 | `def __init__(self, parent=0)` | `parent=None`. **`0` is a hard `TypeError`** in PyQt6 (`argument 1 has unexpected type 'int'`), not a silent no-op |
 | bare `QApplication.translate(...).arg(...)` | `tr._translate(...).arg(...)` — only `_translate` returns the `.arg()`-capable `TranslatedString` (Contract 6); the bare Qt call returns a plain `str` and `.arg()` is an `AttributeError` |
 
-#### `QMessageBox.question(parent, title, text, Yes, No)` — a Yes-only dialog
+#### `QMessageBox.question(parent, title, text, Yes, No)` — RETRACTED
 
-*(found by widgets-core, independently reproduced)*
+**This entry was wrong. It is kept, corrected, as a worked example of a bad
+measurement.**
 
-Qt4 had a two-button overload `(parent, title, text, button0, button1)`. Qt6's
-signature is `(parent, title, text, buttons, defaultButton)`, so the literal port
-of the Qt4 call passes **`buttons=Yes`, `defaultButton=No`** and renders a dialog
-with a **single Yes button and no escape button** — the user cannot decline.
-Verified:
+It originally claimed the Qt4 two-button form renders a single Yes button with no
+escape, citing:
 
 ```
 buttons=Yes      -> ['&Yes']          escapeButton() -> None
 buttons=Yes|No   -> ['&Yes', '&No']
 ```
 
-This silently converts every confirmation prompt — including destructive ones
-("are you sure you want to delete…") — into an acknowledgement. Correct form:
+That evidence is real but it measures the **4-argument** call — `buttons=Yes`
+with *no* `defaultButton` — which is a different overload from the 5-argument Qt4
+form it was used to condemn. Measured properly, on PyQt6 6.11 / Qt 6.11:
 
-```python
-QtWidgets.QMessageBox.question(
-    self, title, text,
-    QtWidgets.QMessageBox.StandardButton.Yes
-    | QtWidgets.QMessageBox.StandardButton.No,
-    QtWidgets.QMessageBox.StandardButton.No)   # defaultButton
+```
+5-arg (Yes, No)      -> ['&Yes', '&No']  default '&No'   <- the "broken" form
+4-arg (buttons=Yes)  -> ['&Yes']         default None    <- what was measured
+5-arg (Yes|No, No)   -> ['&Yes', '&No']  default '&No'   <- the prescribed form
 ```
 
-**Grep every `QMessageBox.question`/`warning`/`critical` call in your parcel.**
+Qt6 still carries the Qt-4.0/4.1 source-compatibility branch in
+`QMessageBox::showNewMessageBox`: when `defaultButton && !(buttons & defaultButton)`
+it routes to `showOldMessageBox` and treats the two arguments as `button0`/`button1`.
+So the old calls behaved **correctly**, and are indistinguishable from the
+prescribed form on button texts, roles, icon, default, and the Escape/Enter return.
+
+The 7 call sites were still rewritten to `(Yes | No, No)` and that change stays:
+it is explicit, it does not depend on a deprecated compatibility shim, and it is
+byte-identical in behaviour. But it is a **hardening**, not a bug fix, and the
+port's history says so now.
 
 #### `QFont.setWeight(<int>)` — a silent rescale
 
