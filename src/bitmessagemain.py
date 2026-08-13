@@ -216,13 +216,6 @@ class Main(object):
                 smtpDeliveryThread = smtpDeliver()
                 smtpDeliveryThread.start()
 
-            # SMTP daemon thread
-            if daemon and config.safeGetBoolean(
-                    'bitmessagesettings', 'smtpd'):
-                from class_smtpServer import smtpServer
-                smtpServerThread = smtpServer()
-                smtpServerThread.start()
-
             # API is also objproc dependent
             if config.safeGetBoolean('bitmessagesettings', 'apienabled'):
                 import api

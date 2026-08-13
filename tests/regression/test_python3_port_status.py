@@ -1,18 +1,15 @@
 """
-Living Python-3.14 port-status tracker.
+Python-3.14 port-status guard.
 
-This is the map of the upgrade, expressed as tests:
+Every module in ``IMPORTABLE_NOW`` already imports under Python 3.14; each is a
+green assertion, so if a change breaks one the port regressed.
 
-* **IMPORTABLE_NOW** -- modules that already import under Python 3.14. Each is a
-  green assertion; if a change breaks one, the port regressed.
+This began as a *living* tracker with a second ``BROKEN_NOW`` list -- modules
+that still failed to import because of a Python 3.12+ stdlib removal, each
+marked ``xfail`` so it flipped to ``XPASS`` as the port fixed the cause. That
+list is now empty: every module imports.
 
-* **BROKEN_NOW** -- modules that currently fail to import because of a
-  Python 3.12+ stdlib removal, each tagged with its root cause. They are
-  ``xfail(strict=False)``: as the port fixes the underlying cause, the matching
-  test flips to ``XPASS``, giving the maintainer a precise, automatically
-  updating progress bar of the migration.
-
-Root causes captured (fixed in Phase 0, 2026-08):
+Root causes that were fixed (Phase 0, 2026-08):
 
 * ``SafeConfigParser`` -- removed in Python 3.12. ``bmconfigparser`` subclassed
   it; fixed with a one-line change to ``configparser.ConfigParser`` (an alias
@@ -20,14 +17,12 @@ Root causes captured (fixed in Phase 0, 2026-08):
 * ``distutils`` -- removed in Python 3.12. ``helper_startup`` now uses a plain
   tuple comparison instead of ``distutils.version.StrictVersion``.
 
-Still broken:
-
-* ``asyncore``/``smtpd`` -- removed in Python 3.12/3.14. Blocks only
-  ``class_smtpServer`` (config-gated, never imported at boot); Phase 3/4
-  decides between an ``aiosmtpd`` port and removal.
+The last holdout, ``class_smtpServer`` (stdlib ``asyncore``/``smtpd``, removed
+in 3.12), was an opt-in, config-gated feature; Phase 4.4 removed it rather than
+porting it to ``aiosmtpd``, so there are no broken modules left to track.
 
 Run ``pytest tests/regression/test_python3_port_status.py -v`` to see the
-current state of the migration at a glance.
+current state at a glance.
 """
 import importlib
 
@@ -79,35 +74,8 @@ IMPORTABLE_NOW = [
     "storage.filesystem",
 ]
 
-# Modules that fail to import today, with the root cause of each.
-BROKEN_NOW = [
-    # cause: stdlib asyncore (removed 3.12) and smtpd (removed 3.12) --
-    # optional feature, config-gated behind `smtpd` in bitmessagemain
-    ("class_smtpServer", "asyncore/smtpd"),
-]
-
 
 @pytest.mark.parametrize("module_name", IMPORTABLE_NOW)
 def test_module_imports_cleanly(module_name):
     """These import today and must keep importing through the port."""
     assert importlib.import_module(module_name) is not None
-
-
-@pytest.mark.xfail(
-    strict=False, reason="module blocked by a removed Python 3.12+ stdlib module"
-)
-@pytest.mark.parametrize(
-    "module_name, cause",
-    BROKEN_NOW,
-    ids=[f"{m}[{c}]" for m, c in BROKEN_NOW],
-)
-def test_broken_module_import_tracked(module_name, cause):
-    """
-    XFAIL today; flips to XPASS once the port fixes *cause*.
-
-    An XPASS here is good news: it means the module now imports. When you see
-    one, delete its entry from ``BROKEN_NOW`` and (if appropriate) add it to
-    ``IMPORTABLE_NOW`` to convert it into a hard regression guard. The ``cause``
-    is carried in each parametrized test id (e.g. ``[bmconfigparser[...]]``).
-    """
-    importlib.import_module(module_name)

@@ -89,7 +89,8 @@ and `PLAN.md`).
 Pre-Phase-0 baseline was `80 passed, 21 xfailed`; the Phase 0 boot fixes
 (`SafeConfigParser` → `ConfigParser`, `distutils` removal, the Py3 exit gate,
 `sqlite3.version`) flipped 20 xfails to XPASS and they were promoted to hard
-regression guards. The 1 remaining xfail is the documented breakage still
-outstanding: `class_smtpServer` (stdlib `asyncore`/`smtpd` removed;
-config-gated optional feature). See `docs/modernization/` for the full
-analysis and remediation roadmap.
+regression guards. The last remaining xfail, `class_smtpServer` (stdlib
+`asyncore`/`smtpd`, removed in 3.12; a config-gated optional feature), was
+retired in Phase 4.4 by removing the feature rather than porting it to
+`aiosmtpd` — so there are no xfails left. See `docs/modernization/` for the
+full analysis and remediation roadmap.

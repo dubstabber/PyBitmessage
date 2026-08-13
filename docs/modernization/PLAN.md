@@ -39,13 +39,14 @@
 - **Prefer deleting straddle code to porting it.**
 - **Headless first.**
 
-## Current state (Phase 4 in progress)
+## Current state (Phase 4 core complete)
 
 Phases 0 (boot), 1 (crypto/PoW), 2 (wire/TLS/codec) and 3 (dependencies,
-packaging, uv) are complete and committed. Phase 4 is underway: 4.1, 4.2, 4.3,
-4.5, 4.6 and 4.7 are done. Regression suite: **377 passed, 1 xfailed** (plus 5
-opt-in Tor tests and 2 slow daemon tests) on Python 3.14.6 / OpenSSL 3.5.7. The
-in-process `-t` core suite runs again too (Phase 4.3).
+packaging, uv) are complete and committed. Phase 4's core is done: 4.1, 4.2,
+4.3, 4.4, 4.5, 4.6 and 4.7 have all landed; only the 4.8 API-sweep backlog
+remains. Regression suite: **377 passed, 0 xfailed** (the last xfail retired
+with 4.4; plus 5 opt-in Tor tests and 2 slow daemon tests) on Python 3.14.6 /
+OpenSSL 3.5.7. The in-process `-t` core suite runs again too (Phase 4.3).
 
 **The headline result: a full message round trip between two separate nodes
 over Tor.** Two daemons, each with its own v3 onion service, connected only
@@ -64,17 +65,19 @@ SOCKS5 against a real Tor with remote DNS; the `stem` plugin publishing and
 persisting a v3 hidden service; end-to-end message + ack delivery between
 nodes.
 
-**Not yet proven:** SMTP delivery; the GUI; long-duration stability (the soak
-was minutes, not days).
+**Not yet proven:** SMTP delivery (the `class_smtpDeliver` *client*, which is
+kept — the SMTP *server* was removed in 4.4); the GUI; long-duration stability
+(the soak was minutes, not days).
 
-**The one remaining xfail** is `class_smtpServer` — stdlib `asyncore`/`smtpd`
-were removed in 3.12. It is a config-gated optional feature.
+**No xfails remain.** The last one, `class_smtpServer` (stdlib
+`asyncore`/`smtpd`, removed in 3.12), was retired in 4.4 by removing the
+config-gated optional feature rather than porting it to `aiosmtpd`.
 
 ## Validation commands
 
 ```bash
 uv sync --group dev                 # environment from uv.lock (+ --extra json)
-uv run pytest tests/                # regression suite (377 passed, 1 xfailed)
+uv run pytest tests/                # regression suite (377 passed, 0 xfailed)
 uv run pytest tests/ -m 'not slow'  # skip the tests that start a real daemon
 PYBITMESSAGE_TEST_TOR=1 uv run pytest tests/ -m tor   # needs tor + the tor extra
 uv run python checkdeps.py          # dependency + C++ toolchain check
@@ -93,8 +96,8 @@ podman build -t pybm . && podman run -d --name pybm pybm && podman stop pybm
 
 ## Phase 4 — API hardening, py2 removal, real-network proof
 
-Each item is commit-sized and independently verifiable. **4.1, 4.2, 4.3, 4.5,
-4.6 and 4.7 are done**; 4.4 remains.
+Each item is commit-sized and independently verifiable. **4.1, 4.2, 4.3, 4.4,
+4.5, 4.6 and 4.7 are all done**; only the 4.8 backlog (below) remains.
 
 **4.1 API hardening.** ✅ *Done.* Landed with more than planned, because
 driving the API of a running daemon showed the encoding layer was broken
@@ -183,8 +186,17 @@ un-breaks the kivy mock app. A 2-lens adversarial review found only the stale
 comment. `core.py` has no other py2-isms; `apinotify_handler.py`'s bare
 `from common` import is left as-is because it runs as a script.
 
-**4.4 Decide `class_smtpServer`** — port to `aiosmtpd` or remove the feature.
-This retires the last xfail either way.
+**4.4 Retire `class_smtpServer`.** ✅ *Done — removed, not ported.* The SMTP
+*server* (a local mail client submits Bitmessage via SMTP) was an opt-in
+feature gated behind the `smtpd` config flag, off by default, and dead on
+Python 3.12+ because it subclassed the removed `smtpd`/`asyncore`. Per the
+"prefer deleting straddle code to porting it" and headless-first agreements it
+was deleted: the 217-line `src/class_smtpServer.py`, the start hook in
+`bitmessagemain.py`, and the `BROKEN_NOW` xfail machinery in the port-status
+tracker (now empty — every module imports). This retires the last xfail, so the
+suite is **377 passed, 0 xfailed**. The `class_smtpDeliver` *client* (SMTP
+delivery of received messages, gated by `smtpdeliver`) is a separate feature
+and was left in place. A 2-lens adversarial review found no dangling references.
 
 **4.5 Tor track.** ✅ *Done, and it was the most productive item so far.*
 SOCKS5 works against a real Tor with remote DNS; the `stem` plugin (never
