@@ -1,156 +1,104 @@
-# Build with Agent Team
+# Build with Agent Team — PyBitmessage
 
-A Claude Code skill for building projects using [Agent Teams](https://www.anthropic.com/news/claude-opus-4-6) — Anthropic's multi-agent collaboration feature where multiple Claude instances work in parallel, communicate with each other, and coordinate autonomously. Give it a plan document describing what you want to build, and it spawns a team of specialized agents in tmux split panes to build it together.
-
-Once set up, it's as simple as:
+A Claude Code skill for carrying out a large, **file-parallel** change in this
+repository with [Agent Teams](https://www.anthropic.com/news/claude-opus-4-6) —
+multiple Claude instances working in parallel in tmux split panes, messaging each
+other and the lead to stay aligned. It was adapted from a generic web-app version
+to fit **this project**: a single-language Python 3.14 headless daemon with an
+optional Qt GUI. The contracts here are Python signatures, Qt idioms, queue/thread
+messages, and the byte-exact wire — not URLs, response envelopes, or SSE.
 
 ```bash
 /build-with-agent-team [plan-path] [num-agents]
 ```
 
+`plan-path` defaults to `docs/modernization/PLAN.md`.
+
+## When to use it (and when not to)
+
+The project's **default** method is the subagent `Workflow` (deterministic fan-out
+plus the adversarial review — lens finders → skeptic verifiers — that closes every
+phase). Use an Agent Team only when the work splits into **file-owned parcels** that
+share one convention and have low cross-file coupling.
+
+- **Canonical fit:** the **PyQt4 → Qt6 GUI port** — `src/bitmessageqt/` is 33 `.py`
+  + 17 `.ui`, 34 files still importing PyQt4, with clean per-dialog ownership. The
+  modernization PLAN explicitly calls this out as "the best candidate for a parallel
+  agent team (clean per-dialog file ownership + one shared Qt-idiom contract)".
+- **Not a fit:** tightly-coupled daemon work — crypto, proof-of-work, the wire
+  codec, `api.py`. That is characterization-test-first, byte-exact,
+  golden-vector-guarded work; use the Workflow. See SKILL.md's "When to use a team
+  vs. the subagent Workflow".
+
 ## Prerequisites
 
-### 1. Install tmux
+### 1. tmux
 
-Agent teams use tmux for split-pane visualization so you can see all agents working simultaneously.
+Already installed on this host (`tmux 3.7b`). If you need it elsewhere:
 
-**macOS:**
 ```bash
-brew install tmux
-```
-
-**Linux (Ubuntu/Debian):**
-```bash
-sudo apt update && sudo apt install tmux
-```
-
-**Linux (Fedora/RHEL):**
-```bash
+# Fedora/Nobara/RHEL
 sudo dnf install tmux
-```
-
-**Windows (WSL required):**
-
-Agent teams require WSL (Windows Subsystem for Linux). Native Windows is not supported.
-
-```powershell
-# 1. Install WSL from PowerShell (Admin)
-wsl --install
-
-# 2. Restart your computer
-
-# 3. Open WSL and install tmux
+# Ubuntu/Debian
 sudo apt update && sudo apt install tmux
 ```
 
-Verify installation:
-```bash
-tmux -V
-```
+> **tmux note:** a new tmux session does not inherit your current shell's env vars.
+> Prefer setting the flag below in `settings.json`, or export it inside tmux / your
+> shell profile.
 
-### 2. Enable Agent Teams
+### 2. Enable Agent Teams (experimental, off by default)
 
-Agent teams are experimental and disabled by default. Enable by adding to `~/.claude/settings.json`:
+Add to `~/.claude/settings.json`:
 
 ```json
 {
-  "env": {
-    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
-  }
+  "env": { "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1" }
 }
 ```
 
-Or export in your shell profile (`~/.bashrc` or `~/.zshrc`):
-```bash
-export CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1
-```
+## The plan
 
-> **tmux note:** Starting a tmux session opens a new shell that does not inherit environment variables from your current terminal. If you enable agent teams via `export`, you must run that export **inside the tmux session**, or add it to your shell profile (`~/.bashrc` / `~/.zshrc`) so it loads automatically. Enter tmux first, then set the variable and launch Claude from there. The `settings.json` approach avoids this issue entirely.
+The skill reads a markdown plan. For this repo that is
+[`docs/modernization/PLAN.md`](../../../docs/modernization/PLAN.md) — the living
+plan with goals, current state, **validation commands**, the deferred backlog (the
+GUI port among them), the decisions not to re-litigate, and the traps. Point the
+skill at a narrower plan file if you want to scope a single parcel.
 
-## Installation
-
-Copy the skill to your personal skills directory:
-
-```bash
-cp -r build-with-agent-team ~/.claude/skills/
-```
-
-Or for project-level use:
-```bash
-cp -r build-with-agent-team .claude/skills/
-```
-
-## Create Your Plan
-
-Write a markdown document describing what you want to build. This works for:
-
-- **Greenfield projects**: A new app, API, or system from scratch
-- **Brownfield features**: A new feature in an existing codebase
-
-Your plan should be detailed enough that multiple agents could divide the work. Include:
-
-- What you're building and why
-- Tech stack and architecture
-- Project structure
-- Key components and how they interact
-- Data models or API contracts
-- Acceptance criteria
-
-See `example-plan/session-manager-plan.md` for an example.
+A good plan for a team run makes clear: the file parcels and their ownership; the
+shared contract (for the GUI port, the Qt-idiom conventions); and the acceptance
+criteria + validation commands.
 
 ## Usage
 
 ```bash
-/build-with-agent-team [plan-path] [num-agents]
+# Use the default plan, auto-size the team
+/build-with-agent-team
+
+# The GUI port, four agents, explicit plan
+/build-with-agent-team docs/modernization/PLAN.md 4
+
+# A narrower parcel plan
+/build-with-agent-team docs/modernization/gui-port-plan.md 3
 ```
 
-**Parameters:**
+The skill will: read the plan; confirm the parcel is genuinely file-parallel (else
+defer to the Workflow); size the team by independent file-parcels; author the
+contracts (Qt-idiom doc, exact module signatures, queue/signal tuples, wire notes);
+spawn agents in parallel with per-agent validation; relay/mediate; run an
+end-to-end validation; and close with the adversarial review `Workflow`.
 
-| Parameter | Required | Description |
-|-----------|----------|-------------|
-| `plan-path` | Yes | Path to your plan markdown file |
-| `num-agents` | No | Number of agents to spawn. If omitted, determined automatically based on the plan's complexity |
+## Agent Teams vs. subagents vs. the Workflow
 
-**Examples:**
+| | Subagents / `Workflow` (project default) | Agent Teams (this skill) |
+|---|---|---|
+| **Context** | Run within / spawned from the main session | Each agent has its own session |
+| **Communication** | Report back to the lead | Agents message each other directly |
+| **Coordination** | Lead orchestrates (deterministic scripts) | Shared task list, self-coordination |
+| **Visibility** | Results summarized to main context | Each agent visible in a tmux pane |
+| **Best for** | Coupled daemon work, research, audits, the review that closes a phase | File-owned parallel builds sharing one contract (the GUI port) |
+| **Token cost** | Lower | Higher (each agent is a separate instance) |
 
-```bash
-# Let the skill determine team size
-/build-with-agent-team ./plans/my-project.md
-
-# Specify 3 agents
-/build-with-agent-team ./plans/my-project.md 3
-
-# Build a feature in existing codebase
-/build-with-agent-team ./docs/new-auth-feature.md 2
-```
-
-The skill will:
-1. Read your plan
-2. Analyze it to determine agent roles (frontend, backend, database, etc.)
-3. Spawn agents in tmux split panes
-4. Coordinate collaboration between agents
-5. Ensure agents communicate and challenge each other's work
-
-## Agent Teams vs Subagents
-
-Claude Code has two ways to parallelize work. Choose based on whether your workers need to communicate:
-
-| | Subagents | Agent Teams |
-|---|-----------|-------------|
-| **Context** | Runs within main session | Each agent has its own session |
-| **Communication** | Reports back to main agent only | Agents message each other directly |
-| **Coordination** | Main agent manages all work | Shared task list, self-coordination |
-| **Visibility** | Results summarized to main context | Each agent visible in tmux pane |
-| **Best for** | Quick, focused tasks (research, exploration) | Complex builds requiring collaboration |
-| **Token cost** | Lower (results summarized) | Higher (each agent is a separate instance) |
-
-**Use subagents when:**
-- Task is quick and isolated
-- You only need the result, not the process
-- Cost-sensitive
-
-**Use agent teams when:**
-- Multiple components need to integrate (frontend + backend + database)
-- Agents need to agree on interfaces and contracts
-- You want to see parallel progress in real-time
-- Building something complex enough to warrant coordination overhead
+The two compose: run the team to do the file-parallel build, then close with the
+subagent adversarial-review Workflow over the diff — the same pattern that has
+closed every phase of this modernization.

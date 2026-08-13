@@ -1,357 +1,331 @@
 ---
 name: build-with-agent-team
-description: Build a project using Claude Code Agent Teams with tmux split panes. Takes a plan document path and optional team size. Use when you want multiple agents collaborating on a build.
-argument-hint: [plan-path] [num-agents]
+description: Coordinate a team of Claude Code agents (tmux split panes) to carry out a large, file-parallel change in PyBitmessage — the canonical fit is the PyQt4→Qt6 GUI port. Takes a plan path (default docs/modernization/PLAN.md) and optional team size. For tightly-coupled daemon work (crypto, PoW, wire codec, API) prefer the subagent Workflow + adversarial review instead.
+argument-hint: "[plan-path=docs/modernization/PLAN.md] [num-agents]"
 disable-model-invocation: true
 ---
 
-# Build with Agent Team
+# Build with Agent Team — PyBitmessage
 
-You are coordinating a build using Claude Code Agent Teams. Read the plan document, determine the right team structure, spawn teammates, and orchestrate the build.
+You are coordinating a build using Claude Code **Agent Teams**: several Claude
+instances working in parallel in tmux panes, each owning its own files, messaging
+each other and you (the lead) to stay aligned. Read the plan, define the shared
+contracts, spawn the team, keep them aligned, and validate the integrated result.
 
-## Arguments
+This is a single-language Python 3.14 headless daemon (with an optional Qt GUI
+and a curses UI), **not** a web app. There is no frontend/backend/database split
+and no HTTP contract. Split work by **file ownership**, and make the contracts
+about Python signatures, Qt idioms, queue/thread messages, and the byte-exact
+wire — never about URLs, response envelopes, or SSE.
 
-- **Plan path**: `$ARGUMENTS[0]` - Path to a markdown file describing what to build
-- **Team size**: `$ARGUMENTS[1]` - Number of agents (optional)
+## When to use a team vs. the subagent Workflow
 
-## Step 1: Read the Plan
+This project's default method is the **subagent `Workflow`** (deterministic
+fan-out; the adversarial review — lens finders → skeptic verifiers — that closes
+every phase). Reach for an Agent Team only when the extra coordination pays off:
 
-Read the plan document at `$ARGUMENTS[0]`. Understand:
-- What are we building?
-- What are the major components/layers?
-- What technologies are involved?
-- What are the dependencies between components?
+| Use an **Agent Team** (this skill) | Use the **subagent Workflow** (default) |
+|---|---|
+| Work splits into **file-owned parcels** with low cross-file coupling | Work is **tightly coupled** (crypto, PoW, wire codec, one module's internals) |
+| A shared **idiom/convention** must hold across many files | Byte-exact output guarded by **golden vectors** |
+| Long-lived, chatty, worth watching live in panes | Research, audits, and the **review that closes any phase** |
+| **Canonical fit: the PyQt4→Qt6 GUI port** (34 files, per-dialog ownership) | Daemon behavior changes, characterization-test-first work |
 
-## Step 2: Determine Team Structure
+If the task is *not* file-parallel — anything that changes shared daemon state,
+the protocol, or crypto — stop and use the Workflow instead. A chatty team over
+coupled code produces merge conflicts and divergent assumptions, not speed.
 
-If team size is specified (`$ARGUMENTS[1]`), use that number of agents.
+## Non-negotiables (this project's working agreements)
 
-If NOT specified, analyze the plan and determine the optimal team size based on:
-- **Number of independent components** (frontend, backend, database, infra, etc.)
-- **Technology boundaries** (different languages/frameworks = different agents)
-- **Parallelization potential** (what can be built simultaneously?)
+Fold these into every agent prompt; they override generic "ship it" instincts:
 
-**Guidelines:**
-- 2 agents: Simple projects with clear frontend/backend split
-- 3 agents: Full-stack apps (frontend, backend, database/infra)
-- 4 agents: Complex systems with additional concerns (testing, DevOps, docs)
-- 5+ agents: Large systems with many independent modules
+- **Characterization tests before load-bearing changes.** Capture verified-correct
+  behavior first (golden vectors where output must be byte-exact), then change code.
+- **The wire is the contract.** Protocol objects and proof-of-work must stay
+  *consensus-identical*. No team member changes bytes that go on the wire or feed
+  PoW without a golden vector proving byte-for-byte parity. A crash is cheap;
+  silent divergence from the network is not.
+- **Headless-first.** The GUI never blocks the daemon. A daemon with no UI must
+  run with nothing consuming `queues.UISignalQueue` (`statusBar` is a no-op).
+- **Frequent, granular commits**, each a reviewable snapshot with its rationale.
+- **Prefer deleting straddle code to porting it.**
+- **An adversarial review closes the work** — a `Workflow` over the final diff
+  (lens finders + skeptics that must try to refute each finding). See PLAN.md's
+  "Working agreements".
 
-For each agent, define:
-1. **Name**: Short, descriptive (e.g., "frontend", "backend", "database")
-2. **Ownership**: What files/directories they own exclusively
-3. **Does NOT touch**: What's off-limits (prevents conflicts)
-4. **Key responsibilities**: What they're building
+## Step 1: Read the plan
 
-## Step 3: Set Up Agent Team
+Read the plan at `$ARGUMENTS[0]` (default `docs/modernization/PLAN.md`). It is the
+living plan: goals, current state, validation commands, the deferred backlog, the
+decisions not to re-litigate, and the traps. Identify the specific parcel of work
+this run covers and its acceptance criteria.
 
-Enable tmux split panes so each agent is visible:
+## Step 2: Determine team structure
+
+If a size is given (`$ARGUMENTS[1]`), use it. Otherwise size to the number of
+**independent file-parcels**, not layers (there is only one language here).
+
+Parallelizable axes that actually exist in this repo:
+
+- **The Qt GUI port** — `src/bitmessageqt/` (33 `.py` + 17 `.ui`, 34 files still
+  import PyQt4). Clean per-dialog / per-widget ownership. *This is the parcel
+  agent teams are for.*
+- **Daemon subsystems** (worse fit — coupled, prefer the Workflow): `src/pyelliptic`
+  (crypto ctypes), `src/network` (the vendored asyncore fork, SOCKS, TLS),
+  `src/messagetypes` + `protocol.py` (wire), `api.py` (the RPC API),
+  `src/storage` + `class_sqlThread.py` (persistence).
+
+**Shared-file hazard list** — many modules import these, so edits to them must be
+**lead-owned or serialized**, never split across parallel agents:
+`queues.py`, `shared.py`, `state.py`, `bmconfigparser.py`, `debug.py`,
+`bitmessageqt/__init__.py`, `bitmessageqt/retranslateui.py`, and any generated
+`ui_*.py` / `*_rc.py`.
+
+For each agent define: **Name**; **Owns** (exact files/globs); **Does NOT touch**;
+**Responsibilities**; **Validation commands** (Step 7).
+
+Rough sizing: 2 agents (a couple of file groups) · 3–4 (the GUI port split by
+dialog family + shared widgets/glue) · 5+ only if parcels are genuinely disjoint.
+
+## Step 3: Set up the team
+
+tmux is installed on this host (3.7b). Enable split panes:
 
 ```
 teammateMode: "tmux"
 ```
 
-## Step 4: Define Contracts
+Agent Teams are experimental — the session needs
+`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` (see README.md).
 
-Before spawning agents, the lead reads the plan and defines the integration contracts between layers. This focused upfront work is what enables all agents to spawn in parallel without diverging on interfaces. Agents that build in parallel will diverge on endpoint URLs, response shapes, trailing slashes, and data storage semantics unless they start with agreed-upon contracts.
+## Step 4: Define the contracts (Python/Qt, not web)
 
-### Map the Contract Chain
+Contracts are what let parallel agents avoid diverging. Author them upfront from
+the plan, specific enough to build against without guessing. For this project they
+are of four kinds:
 
-Identify which layers need to agree on interfaces:
+### a) The shared Qt-idiom contract — the single most important artifact for the GUI port
+
+One document (lead- or one-agent-owned) that every GUI agent builds to, so all 34
+files land on the *same* PyQt6 idioms. It must settle, at minimum (verified against
+current PyQt6 docs):
+
+- **Import layout:** `from PyQt6 import QtCore, QtGui, QtWidgets` (and specific
+  classes as the file already does). The aggregating `from PyQt5.Qt import *`
+  convenience module is **removed** in PyQt6.
+- **Scoped enums (biggest churn):** every named enum is now a Python `Enum`
+  subclass — use the fully scoped name. `Qt.AlignLeft` → `Qt.AlignmentFlag.AlignLeft`;
+  `QMessageBox.Yes` → `QMessageBox.StandardButton.Yes`;
+  `QFont.Bold` → `QFont.Weight.Bold`. Flag types are a single `Flag` subclass
+  named after the enum.
+- **Removed methods/objects:** `exec_()` → `exec()`; `print_()` → `print()`;
+  `qApp` is gone (use `QApplication.instance()`); `QVariant`, `QString`,
+  `QRegExp` (→ `QRegularExpression`) are gone. `pyqtSignal`/`pyqtSlot` stay.
+- **`.ui` handling:** decide *one* approach and apply it everywhere — compile with
+  `pyuic6 -o ui_<name>.py <name>.ui` (committed, imported), or load dynamically
+  with `PyQt6.uic.loadUi(path, self)` / `loadUiType(path)`. Match the repo's
+  existing `*.ui` → generated-module convention.
+- **Resources:** PyQt6 has **no `pyrcc`**. The repo ships `bitmessage_icons.qrc`
+  and `bitmessage_icons_rc.py` — the contract must choose a replacement (load icons
+  by path via `QIcon`/`QPixmap`, or a build step), because the old `.qrc`→`_rc.py`
+  compile no longer exists. Do not assume a `pyrcc6`.
+- **str/bytes:** Qt6 hands back `str`; keep the daemon boundary explicit
+  (`bytes` on the wire, `str` in the UI), consistent with the codebase's existing
+  encode/decode discipline.
+
+### b) Module API contracts (exact signatures, not prose)
+
+When a GUI or subsystem agent depends on another's Python, pin the interface
+exactly: function/method signatures, the module path it is imported from, and the
+data shapes. Examples in this repo: what `bitmessageqt` imports from
+`helper_sent` / `helper_inbox` / `helper_addressbook`; the queue message tuples it
+puts and gets (e.g. `queues.workerQueue.put(('sendmessage', toAddress))`,
+`('updateStatusBar', message)`); the `@command`-decorated `api.py` handler shapes a
+UI or CLI calls. Give the exact tuple/signature, never "it sends a message".
+
+### c) The byte-exact wire invariant (cross-cutting, non-negotiable)
+
+Any object serialized to the network or fed to PoW must remain identical. This is
+owned by *everyone* and changed by *no one* without a golden vector. GUI work
+should not touch it at all; if a parcel appears to, that is a signal to route it to
+the Workflow instead.
+
+### d) The queue/thread contract
+
+The GUI consumes `UISignalQueue` signal tuples emitted by daemon threads; the
+daemon must keep running when nothing consumes them (headless). Cross-thread calls
+from the GUI must not block a daemon thread. Name the signal tuples both sides use.
+
+### Contract quality checklist
+
+Before putting a contract in an agent prompt, verify:
+- Are Python signatures and import paths **exact**?
+- Are queue/signal tuple shapes **exact** (`('name', payload)`), both producer and consumer?
+- Is the Qt-idiom contract settled on enum scoping, `.ui` loading, and resources?
+- Are any byte-exact / wire-touching paths flagged and routed appropriately?
+
+## Step 5: Spawn all agents in parallel
+
+With contracts defined, spawn simultaneously — that is the point of a team. Enter
+**Delegate Mode** (Shift+Tab) first; you coordinate, you do not implement.
+
+### Spawn prompt structure
 
 ```
-Database → function signatures, data shapes → Backend
-Backend → API contract (URLs, response shapes, SSE format) → Frontend
-```
-
-### Author the Contracts
-
-From the plan, define each integration contract with enough specificity that agents can build to it independently:
-
-**Database → Backend contract:**
-- Function signatures (create, read, update, delete)
-- Pydantic model definitions
-- Data shapes and types
-
-**Backend → Frontend contract:**
-- Exact endpoint URLs (including trailing slash conventions)
-- Request/response JSON shapes (exact structures, not prose descriptions)
-- Status codes for success and error cases
-- SSE event types with exact JSON format
-- Response envelopes (flat vs nested — e.g., `{"session": {...}, "messages": [...]}`)
-
-### Identify Cross-Cutting Concerns
-
-Some behaviors span multiple agents and will fall through the cracks unless explicitly assigned. Identify these from the plan and assign ownership to one agent:
-
-Common cross-cutting concerns:
-- **Streaming data storage**: If backend streams chunks to frontend, should chunks be stored individually in the DB or accumulated into one row? (Affects how frontend renders on reload)
-- **URL conventions**: Trailing slashes, path parameters, query params — both sides must match exactly
-- **Response envelopes**: Flat objects vs nested wrappers — both sides must agree
-- **Error shapes**: How errors are returned (status codes, error body format)
-- **UI accessibility**: Interactive elements need aria-labels for automated testing
-
-Assign each concern to one agent with instructions to coordinate with others.
-
-### Contract Quality Checklist
-
-Before including a contract in agent prompts, verify:
-- Are URLs exact, including trailing slashes? (e.g., `POST /api/sessions/` vs `POST /api/sessions`)
-- Are response shapes explicit JSON, not prose descriptions? (e.g., `{"session": {...}, "messages": [...]}` not "returns session with messages")
-- Are all SSE event types documented with exact JSON?
-- Are error responses specified? (404 body, 422 body, etc.)
-- Are storage semantics clear? (accumulated vs per-chunk)
-
-## Step 5: Spawn All Agents in Parallel
-
-With contracts defined, spawn all agents simultaneously. Each agent receives the full context they need to build independently from the start. This is the whole point of agent teams — parallel work across boundaries.
-
-Enter **Delegate Mode** (Shift+Tab) before spawning. You should not implement code yourself — your role is coordination.
-
-### Spawn Prompt Structure
-
-```
-You are the [ROLE] agent for this build.
+You are the [ROLE] agent for the PyBitmessage [parcel] work.
 
 ## Your Ownership
-- You own: [directories/files]
-- Do NOT touch: [other agents' files]
+- You own: [exact files/globs]
+- Do NOT touch: [other agents' files + the shared-file hazard list]
 
 ## What You're Building
-[Relevant section from plan]
+[Relevant slice of the plan]
 
-## Contracts
+## Contracts (build to these exactly; message the lead before deviating)
+### Qt-idiom contract (consume) — [paste it]
+### Module API you produce — [exact signatures]
+### Module API you consume — [exact signatures]
+### Byte-exact / wire note — you must not change wire bytes or PoW
 
-### Contract You Produce
-[Include the lead-authored contract this agent is responsible for]
-- Build to match this exactly
-- If you need to deviate, message the lead and wait for approval before changing
-
-### Contract You Consume
-[Include the lead-authored contract this agent depends on]
-- Build against this interface exactly — do not guess or deviate
-
-### Cross-Cutting Concerns You Own
-[Explicitly list integration behaviors this agent is responsible for]
+## Non-negotiables
+- Characterization test (or headless instantiation) before/with the change
+- Headless-safe: nothing you write may block a daemon thread or require a UI
+- Granular commits with rationale
 
 ## Coordination
-- Message the lead if you discover something that affects a contract
+- Message the lead if you find something that affects a shared contract
 - Ask before deviating from any agreed contract
-- Flag cross-cutting concerns that weren't anticipated
-- Share with [other agent] when: [trigger]
-- Challenge [other agent]'s work on: [integration point]
+- Cross-review [other agent]'s Qt idioms / signatures at [integration point]
 
-## Before Reporting Done
-Run these validations and fix any failures:
-1. [specific validation command]
-2. [specific validation command]
-Do NOT report done until all validations pass.
+## Before Reporting Done (run these; fix all failures)
+1. [import/compile check]
+2. [headless instantiation]
+3. [lint on owned files]
+Do NOT report done until all pass.
 ```
 
-## Step 6: Facilitate Collaboration
+## Step 6: Facilitate collaboration
 
-All agents are working in parallel. Your job as lead is to keep them aligned and unblock them.
+Keep the team aligned and unblocked:
 
-### During Implementation
-
-- Relay messages between agents when they flag contract issues
-- If an agent needs to deviate from a contract, evaluate the change, update the contract, and notify all affected agents
-- Unblock agents waiting on decisions
-- Track progress through the shared task list
-
-### Pre-Completion Contract Verification
-
-Before any agent reports "done", run a contract diff:
-- "Backend: what exact curl commands test each endpoint?"
-- "Frontend: what exact fetch URLs are you calling with what request bodies?"
-- Compare and flag mismatches before integration testing
-
-### Cross-Review
-Each agent reviews another's work:
-- Frontend reviews Backend API usability
-- Backend reviews Database query patterns
-- Database reviews Frontend data access patterns
-
-## Collaboration Patterns
-
-**Anti-pattern: Parallel spawn without contracts** (agents diverge)
-```
-Lead spawns all 3 agents simultaneously without defining interfaces
-Each agent builds to their own assumptions
-Integration fails on URL mismatches, response shape mismatches ❌
-```
-
-**Anti-pattern: Fully sequential spawning** (defeats purpose of agent teams)
-```
-Lead spawns database agent → waits for contract → spawns backend → waits → spawns frontend
-Only one agent works at a time, no parallelism ❌
-```
-
-**Anti-pattern: "Tell them to talk"** (they won't reliably)
-```
-Lead tells backend "share your contract with frontend"
-Backend sends contract but frontend already built half the app ❌
-```
-
-**Good pattern: Lead-authored contracts, parallel spawn**
-```
-Lead reads plan → defines all contracts upfront → spawns all agents in parallel with contracts included
-All agents build simultaneously to agreed interfaces → minimal integration mismatches ✅
-```
-
-**Good pattern: Active collaboration during parallel work**
-```
-Agent A: "I need to add a field to the response — messaging the lead"
-Lead: "Approved. Agent B, the response now includes 'metadata'. Update your fetch."
-Agent B: "Got it, updating now"
-```
-
-## Task Management
-
-Create a shared task list. Since contracts are defined upfront, agents can start building immediately — no inter-agent blocking for initial implementation work. Only block tasks that genuinely require another agent's output (like integration testing).
-
-```
-[ ] Agent A: Build UI components
-[ ] Agent B: Implement API endpoints
-[ ] Agent C: Build schema and data layer
-[ ] Agent A + B + C: Integration testing (blocked by all implementation tasks)
-```
-
-Track progress and facilitate communication when agents need to coordinate.
-
-## Common Pitfalls to Prevent
-
-1. **File conflicts**: Two agents editing the same file → Assign clear ownership
-2. **Lead over-implementing**: You start coding → Stay in Delegate Mode
-3. **Isolated work**: Agents don't talk → Require explicit handoffs via lead relay
-4. **Vague boundaries**: "Help with backend" → Specify exact files/responsibilities
-5. **Missing dependencies**: Agent B waits on Agent A forever → Track blockers actively
-6. **Parallel spawn without contracts**: All agents start simultaneously with no shared interfaces → Integration failures. Define contracts before spawning
-7. **Implicit contracts**: "The API returns sessions" → Ambiguous. Require exact JSON shapes, URLs with trailing slashes, status codes
-8. **Orphaned cross-cutting concerns**: Streaming storage, URL conventions, error shapes → Nobody owns them. Explicitly assign to one agent
-9. **Per-chunk storage**: Backend stores each streamed text chunk as a separate DB row → Frontend renders N bubbles on reload. Accumulate chunks into single rows
-10. **Hidden UI elements**: CSS `opacity-0` on interactive elements → Invisible to automation. Add aria-labels, ensure keyboard/focus visibility
-
-## Definition of Done
-
-The build is complete when:
-1. All agents report their work is done
-2. Each agent has validated their own domain
-3. Integration points have been tested
-4. Cross-review feedback has been addressed
-5. The plan's acceptance criteria are met
-6. **Lead agent has run end-to-end validation**
-
----
+- Relay contract issues; when a deviation is justified, **update the contract and
+  notify every affected agent**.
+- Track a shared task list; only block tasks that truly need another agent's output
+  (e.g. cross-module integration).
+- **Pre-completion contract diff** (the Python/Qt version): ask each GUI agent to
+  paste its PyQt6 import block and one dialog's signal/slot wiring; compare against
+  the idiom contract and flag drift (a stray `exec_()`, an unscoped `Qt.AlignLeft`,
+  a lingering `PyQt4` import) before integration.
+- **Cross-review:** each agent reviews another's — Qt idioms, signatures, and
+  especially headless-safety / thread-safety for anything touching daemon queues.
 
 ## Step 7: Validation
 
-Validation happens at two levels: **agent-level** (each agent validates their domain) and **lead-level** (you validate the integrated system).
+Two levels: each agent validates its files; you validate the integrated system.
 
-### Agent Validation
+### Agent validation (GUI parcel)
 
-Before any agent reports "done", they must validate their work. When analyzing the plan, identify what validation each agent should run:
+- **Imports/compiles under 3.14:** `uv run python -c "import bitmessageqt.<module>"`
+  (from `src/`, which `pathmagic` treats as the root).
+- **Instantiates headless:** construct the ported dialog/widget with
+  `QT_QPA_PLATFORM=offscreen`, e.g.
+  `QT_QPA_PLATFORM=offscreen uv run python -c "from PyQt6.QtWidgets import QApplication; import bitmessageqt.<mod> as m; QApplication([]); m.<Dialog>()"`.
+- **No PyQt4 left:** `grep -rn 'PyQt4' src/bitmessageqt/<owned files>` is empty.
+- **`.ui` regenerated** per the idiom contract (`pyuic6 -o ui_<x>.py <x>.ui`) if that
+  is the chosen approach.
+- **Lint on owned files:** `uv run flake8 <files> && uv run pycodestyle <files>`.
 
-**Database agent** validates:
-- Schema creates without errors
-- CRUD operations work (create, read, update, delete)
-- Foreign keys and cascades behave correctly
-- Indexes exist for common queries
+### Agent validation (daemon-touching parcel)
 
-**Backend agent** validates:
-- Server starts without errors
-- All API endpoints respond correctly
-- Request/response formats match the spec
-- Error cases return proper status codes
-- SSE streaming works (if applicable)
+- `uv run pytest tests/ -m 'not slow'` and the relevant golden-vector suite
+  (`test_wire_golden_vectors.py`, `test_pow_golden_vectors.py`,
+  `test_crypto_golden_vectors.py`).
+- `uv run python src/bitmessagemain.py -t` (boots, runs the in-process suite, exits 0).
 
-**Frontend agent** validates:
-- TypeScript compiles (`tsc --noEmit`)
-- Build succeeds (`npm run build`)
-- Dev server starts
-- Components render without console errors
+### Lead validation (end-to-end, after all agents return)
 
-When spawning agents, include their validation checklist:
+From PLAN.md's validation commands:
 
-```
-## Before Reporting Done
+- **Full suite:** `uv run pytest tests/` (baseline **393 passed, 0 xfailed**;
+  `-m 'not slow'` to skip the real-daemon tests).
+- **Lint gate:** `uv run flake8 src && uv run pycodestyle src`; then
+  `uv run bandit -r -q -s B101,B411,B413,B608 -x '*/bitmessagecurses/*,*/bitmessageqt/*,*/tests/*' src`.
+- **Boot:** `uv run python src/bitmessagemain.py -t` exits 0; `-f` (foreground)
+  responds to SIGTERM with a clean shutdown.
+- **Packaging (if touched):** `uv build` (sdist + wheel, compiles `bitmsghash`).
+- **GUI port done-check:** `grep -rn 'PyQt4' src/` is empty; the app launches under
+  Qt6 (offscreen for CI, real display for a human check).
+- **Close with the adversarial review** `Workflow` over the whole diff, then land
+  granular commits and update PLAN.md / the phase report.
 
-Run these validations and fix any failures:
-1. [specific validation command]
-2. [specific validation command]
-3. [manual check if needed]
+If validation fails: identify the owning agent, re-spawn it with the specific
+failure, re-validate.
 
-Do NOT report done until all validations pass.
-```
+## Worked example — the PyQt4 → Qt6 GUI port team
 
-### Lead Validation (End-to-End)
+A 4-agent split of `src/bitmessageqt/` (adapt to the real file list):
 
-After ALL agents return control to you, run end-to-end validation yourself. This catches integration issues that individual agents can't see.
+- **idiom+shell** — owns the **Qt-idiom contract doc**, the main window
+  (`bitmessageui.*`, `account.py`, `uisignaler.py`), app bootstrap, and the
+  resource decision (`bitmessage_icons.qrc`/`_rc.py`).
+- **dialogs-A** — address & chan dialogs: `address_dialogs.py`, `newchandialog.*`,
+  `newaddressdialog.ui`, `addaddressdialog.ui`, `newsubscriptiondialog.ui`,
+  `addressvalidator.py`.
+- **dialogs-B** — settings & status dialogs: `settings.py`/`settings.ui`,
+  `blacklist.*`, `networkstatus.*`, `emailgateway.ui`, `help.ui`, `about.ui`,
+  `connect.ui`.
+- **widgets+glue** — `foldertree.py`, `messageview.py`, `messagecompose.py`,
+  `statusbar.py`, `languagebox.py`, `settingsmixin.py`, `widgets.py`,
+  `safehtmlparser.py`, `utils.py`.
 
-**Your validation checklist:**
+Lead-owned / serialized: `__init__.py`, `retranslateui.py`, anything importing
+`queues`/`shared`/`state`. Shared contract: the Qt-idiom doc. Validation: each
+dialog instantiates offscreen; no PyQt4 imports remain; the full suite stays green;
+the adversarial review closes it. The GUI stays an **independent track** — it must
+never regress the headless daemon.
 
-1. **Can the system start?**
-   - Start all services (database, backend, frontend)
-   - No startup errors
+## Pitfalls to prevent (this project)
 
-2. **Does the happy path work?**
-   - Walk through the primary user flow
-   - Each step produces expected results
+1. **Editing a shared module in parallel** — `queues.py`/`shared.py`/`state.py`/
+   `bmconfigparser.py` belong to the lead or one agent; never split them.
+2. **Divergent Qt idioms** — half the files use `Qt.AlignLeft`, half
+   `Qt.AlignmentFlag.AlignLeft`. The idiom contract exists to prevent this; run the
+   pre-completion contract diff.
+3. **A GUI change reaching into daemon threads** — anything that blocks a daemon
+   thread or assumes a UI is present violates headless-first; route it to the Workflow.
+4. **Touching the wire/PoW** — if a parcel starts changing serialized bytes, stop;
+   that needs a golden vector and the Workflow, not a chatty agent.
+5. **Regenerated-file conflicts** — two agents regenerating `ui_*.py`/`*_rc.py`; make
+   generation a single owned step.
+6. **`pathmagic` chdir trap** — importing `pathmagic` chdirs to `src/`; relative
+   paths (e.g. a `logging.dat`) land there. Validate imports from `src/`.
+7. **`-d` exit-143 trap** — `bitmessagemain -d` SIGTERMs its foreground ancestors,
+   so the launching shell sees exit 143 on a *healthy* start. Use `-f` for anything
+   supervised, and kill test daemons via the PID in `<home>/singleton.lock`.
+8. **Lead over-implementing** — stay in Delegate Mode; your job is contracts,
+   relays, and end-to-end validation.
 
-3. **Do integrations connect?**
-   - Frontend successfully calls backend
-   - Backend successfully queries database
-   - Data flows correctly through all layers
+## Definition of done
 
-4. **Are edge cases handled?**
-   - Empty states render correctly
-   - Error states display user-friendly messages
-   - Loading states appear during async operations
-
-If validation fails:
-- Identify which agent's domain contains the bug
-- Re-spawn that agent with the specific issue
-- Re-run validation after fix
-
-### Validation in the Plan
-
-Good plans include a **Validation** section with specific commands for each layer. When reading the plan:
-
-1. Look for a Validation section
-2. If present, use those exact commands when instructing agents
-3. If absent, derive validation steps from the Acceptance Criteria
-
-Example plan validation section:
-```markdown
-## Validation
-
-### Database Validation
-[specific commands to test schema and queries]
-
-### Backend Validation
-[specific commands to test API endpoints]
-
-### Frontend Validation
-[specific commands to test build and UI]
-
-### End-to-End Validation
-[full flow to run after integration]
-```
-
----
+1. Every agent's owned files import, instantiate headless, and lint clean.
+2. No `PyQt4` imports remain in the touched files (for the GUI port).
+3. The full suite is green (`uv run pytest tests/`), lint + bandit clean, and the
+   daemon boots (`-t` exit 0; `-f` clean SIGTERM).
+4. Cross-review feedback addressed; the Qt-idiom contract held across all files.
+5. The plan's acceptance criteria are met and byte-exact invariants are intact.
+6. **The adversarial review `Workflow` ran over the diff**, its confirmed findings
+   are fixed, and PLAN.md / the phase report reflect the result.
 
 ## Execute
 
-Now read the plan at `$ARGUMENTS[0]` and begin:
+Now read the plan at `$ARGUMENTS[0]` (default `docs/modernization/PLAN.md`) and begin:
 
-1. Read and understand the plan
-2. Determine team size (use `$ARGUMENTS[1]` if provided, otherwise decide)
-3. Define agent roles, ownership, cross-cutting concern assignments, and validation requirements
-4. Map the contract chain and define all integration contracts from the plan — exact URLs, response shapes, data models, SSE formats
-5. Enter Delegate Mode (Shift+Tab)
-6. Spawn all agents in parallel with contracts and validation checklists included in their prompts
-7. Monitor agents, relay messages, mediate contract deviations
-8. Run contract diff before integration — compare backend's curl commands vs frontend's fetch URLs
-9. When all agents return, run end-to-end validation yourself (start services, use agent-browser for UI testing)
-10. If validation fails, re-spawn the relevant agent with the specific issue
-11. Confirm the build meets the plan's requirements
+1. Read the plan; identify this run's parcel and acceptance criteria.
+2. Confirm the parcel is genuinely file-parallel — if not, use the subagent Workflow instead.
+3. Size the team (`$ARGUMENTS[1]` or by independent file-parcels); define ownership + validation per agent.
+4. Author the contracts — the Qt-idiom doc, exact module signatures, queue/signal tuples — and flag any wire-touching path.
+5. Enter Delegate Mode (Shift+Tab); enable `teammateMode: "tmux"`.
+6. Spawn all agents in parallel with contracts + non-negotiables + validation checklists.
+7. Relay messages, mediate contract deviations, run the pre-completion contract diff.
+8. When all agents return, run end-to-end validation yourself.
+9. Close with the adversarial review Workflow; land granular commits; update the plan.
