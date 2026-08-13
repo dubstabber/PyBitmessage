@@ -18,47 +18,56 @@ import time
 from datetime import datetime, timedelta
 from sqlite3 import register_adapter
 
-from PyQt4 import QtCore, QtGui
-from PyQt4.QtNetwork import QLocalSocket, QLocalServer
+from PyQt6 import QtCore, QtGui, QtWidgets
+from PyQt6.QtNetwork import QLocalSocket, QLocalServer
 
 import shared
 import state
 from debug import logger
 from tr import _translate
-from account import (
-    accountClass, getSortedSubscriptions,
-    BMAccount, GatewayAccount, MailchuckAccount, AccountColor)
 from addresses import decodeAddress, addBMIfNotPresent
-from bitmessageui import Ui_MainWindow
 from bmconfigparser import config
 import namecoin
-from messageview import MessageView
-from migrationwizard import Ui_MigrationWizard
-from foldertree import (
-    AccountMixin, Ui_FolderWidget, Ui_AddressWidget, Ui_SubscriptionWidget,
-    MessageList_AddressWidget, MessageList_SubjectWidget,
-    Ui_AddressBookWidgetItemLabel, Ui_AddressBookWidgetItemAddress,
-    MessageList_TimeWidget)
-import settingsmixin
-import support
 from helper_sql import sqlQuery, sqlExecute, sqlExecuteChunked, sqlStoredProcedure
 import helper_addressbook
 import helper_search
+import helper_sent
 import l10n
-from utils import str_broadcast_subscribers, avatarize
-import dialogs
 from network.stats import pendingDownload, pendingUpload
-from uisignaler import UISignaler
 import paths
 from proofofwork import getPowType
 import queues
 import shutdown
-from statusbar import BMStatusBar
-import sound
-# This is needed for tray icon
-import bitmessage_icons_rc  # noqa:F401 pylint: disable=unused-import
-import helper_sent
 
+# Import widgets first: it registers the ``newPrefix:`` QDir search path
+# that replaced the deleted .qrc resource module (Contract 5), and the
+# tray icon below is built from it.
+from . import widgets  # noqa:F401 pylint: disable=unused-import
+from . import settingsmixin
+from . import dialogs
+from . import sound
+from . import support
+from .account import (
+    accountClass, getSortedSubscriptions,
+    BMAccount, GatewayAccount, MailchuckAccount, AccountColor)
+from .bitmessageui import Ui_MainWindow
+from .foldertree import (
+    AccountMixin, Ui_FolderWidget, Ui_AddressWidget, Ui_SubscriptionWidget,
+    MessageList_AddressWidget, MessageList_SubjectWidget,
+    Ui_AddressBookWidgetItemLabel, Ui_AddressBookWidgetItemAddress,
+    MessageList_TimeWidget)
+from .messageview import MessageView
+from .statusbar import BMStatusBar
+from .uisignaler import UISignaler
+from .utils import str_broadcast_subscribers, avatarize
+
+try:
+    # QSound is gone in Qt6 (Contract 1.7). QtMultimedia is an optional
+    # component of a Qt build, so a missing one must degrade to silence
+    # rather than take the window down.
+    from PyQt6.QtMultimedia import QSoundEffect
+except ImportError:
+    QSoundEffect = None
 
 try:
     from plugins.plugin import get_plugin, get_plugins
@@ -111,12 +120,12 @@ class MyForm(settingsmixin.SMainWindow):
             newlocale = l10n.getTranslationLanguage()
         try:
             if not self.qmytranslator.isEmpty():
-                QtGui.QApplication.removeTranslator(self.qmytranslator)
+                QtWidgets.QApplication.removeTranslator(self.qmytranslator)
         except:
             pass
         try:
             if not self.qsystranslator.isEmpty():
-                QtGui.QApplication.removeTranslator(self.qsystranslator)
+                QtWidgets.QApplication.removeTranslator(self.qsystranslator)
         except:
             pass
 
@@ -124,7 +133,7 @@ class MyForm(settingsmixin.SMainWindow):
         translationpath = os.path.join(
             paths.codePath(), 'translations', 'bitmessage_' + newlocale)
         self.qmytranslator.load(translationpath)
-        QtGui.QApplication.installTranslator(self.qmytranslator)
+        QtWidgets.QApplication.installTranslator(self.qmytranslator)
 
         self.qsystranslator = QtCore.QTranslator()
         if paths.frozen:
@@ -132,10 +141,11 @@ class MyForm(settingsmixin.SMainWindow):
                 paths.codePath(), 'translations', 'qt_' + newlocale)
         else:
             translationpath = os.path.join(
-                str(QtCore.QLibraryInfo.location(
-                    QtCore.QLibraryInfo.TranslationsPath)), 'qt_' + newlocale)
+                QtCore.QLibraryInfo.path(
+                    QtCore.QLibraryInfo.LibraryPath.TranslationsPath),
+                'qt_' + newlocale)
         self.qsystranslator.load(translationpath)
-        QtGui.QApplication.installTranslator(self.qsystranslator)
+        QtWidgets.QApplication.installTranslator(self.qsystranslator)
 
         # TODO: move this block into l10n
         # FIXME: shouldn't newlocale be used here?
@@ -160,50 +170,37 @@ class MyForm(settingsmixin.SMainWindow):
                 logger.error("Failed to set locale to %s", lang, exc_info=True)
 
     def init_file_menu(self):
-        QtCore.QObject.connect(self.ui.actionExit, QtCore.SIGNAL(
-            "triggered()"), self.quit)
-        QtCore.QObject.connect(self.ui.actionNetworkSwitch, QtCore.SIGNAL(
-            "triggered()"), self.network_switch)
-        QtCore.QObject.connect(self.ui.actionManageKeys, QtCore.SIGNAL(
-            "triggered()"), self.click_actionManageKeys)
-        QtCore.QObject.connect(self.ui.actionDeleteAllTrashedMessages,
-                               QtCore.SIGNAL(
-                                   "triggered()"),
-                               self.click_actionDeleteAllTrashedMessages)
-        QtCore.QObject.connect(self.ui.actionRegenerateDeterministicAddresses,
-                               QtCore.SIGNAL(
-                                   "triggered()"),
-                               self.click_actionRegenerateDeterministicAddresses)
-        QtCore.QObject.connect(
-            self.ui.pushButtonAddChan,
-            QtCore.SIGNAL("clicked()"),
-            self.click_actionJoinChan)  # also used for creating chans.
-        QtCore.QObject.connect(self.ui.pushButtonNewAddress, QtCore.SIGNAL(
-            "clicked()"), self.click_NewAddressDialog)
-        QtCore.QObject.connect(self.ui.pushButtonAddAddressBook, QtCore.SIGNAL(
-            "clicked()"), self.click_pushButtonAddAddressBook)
-        QtCore.QObject.connect(self.ui.pushButtonAddSubscription, QtCore.SIGNAL(
-            "clicked()"), self.click_pushButtonAddSubscription)
-        QtCore.QObject.connect(self.ui.pushButtonTTL, QtCore.SIGNAL(
-            "clicked()"), self.click_pushButtonTTL)
-        QtCore.QObject.connect(self.ui.pushButtonClear, QtCore.SIGNAL(
-            "clicked()"), self.click_pushButtonClear)
-        QtCore.QObject.connect(self.ui.pushButtonSend, QtCore.SIGNAL(
-            "clicked()"), self.click_pushButtonSend)
-        QtCore.QObject.connect(self.ui.pushButtonFetchNamecoinID, QtCore.SIGNAL(
-            "clicked()"), self.click_pushButtonFetchNamecoinID)
-        QtCore.QObject.connect(self.ui.actionSettings, QtCore.SIGNAL(
-            "triggered()"), self.click_actionSettings)
-        QtCore.QObject.connect(self.ui.actionAbout, QtCore.SIGNAL(
-            "triggered()"), self.click_actionAbout)
-        QtCore.QObject.connect(self.ui.actionSupport, QtCore.SIGNAL(
-            "triggered()"), self.click_actionSupport)
-        QtCore.QObject.connect(self.ui.actionHelp, QtCore.SIGNAL(
-            "triggered()"), self.click_actionHelp)
+        self.ui.actionExit.triggered.connect(self.quit)
+        self.ui.actionNetworkSwitch.triggered.connect(self.network_switch)
+        self.ui.actionManageKeys.triggered.connect(self.click_actionManageKeys)
+        self.ui.actionDeleteAllTrashedMessages.triggered.connect(
+            self.click_actionDeleteAllTrashedMessages)
+        self.ui.actionRegenerateDeterministicAddresses.triggered.connect(
+            self.click_actionRegenerateDeterministicAddresses)
+        # also used for creating chans.
+        self.ui.pushButtonAddChan.clicked.connect(self.click_actionJoinChan)
+        self.ui.pushButtonNewAddress.clicked.connect(
+            self.click_NewAddressDialog)
+        # Not connected directly: ``clicked`` carries a ``checked`` bool that
+        # PyQt would bind to this slot's optional ``dialog`` argument. The
+        # Qt4 code selected the no-argument ``clicked()`` overload instead.
+        self.ui.pushButtonAddAddressBook.clicked.connect(
+            lambda: self.click_pushButtonAddAddressBook())
+        self.ui.pushButtonAddSubscription.clicked.connect(
+            self.click_pushButtonAddSubscription)
+        self.ui.pushButtonTTL.clicked.connect(self.click_pushButtonTTL)
+        self.ui.pushButtonClear.clicked.connect(self.click_pushButtonClear)
+        self.ui.pushButtonSend.clicked.connect(self.click_pushButtonSend)
+        self.ui.pushButtonFetchNamecoinID.clicked.connect(
+            self.click_pushButtonFetchNamecoinID)
+        self.ui.actionSettings.triggered.connect(self.click_actionSettings)
+        self.ui.actionAbout.triggered.connect(self.click_actionAbout)
+        self.ui.actionSupport.triggered.connect(self.click_actionSupport)
+        self.ui.actionHelp.triggered.connect(self.click_actionHelp)
 
     def init_inbox_popup_menu(self, connectSignal=True):
         # Popup menu for the Inbox tab
-        self.ui.inboxContextMenuToolbar = QtGui.QToolBar()
+        self.ui.inboxContextMenuToolbar = QtWidgets.QToolBar()
         # Actions
         self.actionReply = self.ui.inboxContextMenuToolbar.addAction(_translate(
             "MainWindow", "Reply to sender"), self.on_action_InboxReply)
@@ -237,27 +234,24 @@ class MyForm(settingsmixin.SMainWindow):
 
         # contextmenu messagelists
         self.ui.tableWidgetInbox.setContextMenuPolicy(
-            QtCore.Qt.CustomContextMenu)
+            QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
         if connectSignal:
-            self.connect(self.ui.tableWidgetInbox, QtCore.SIGNAL(
-                         'customContextMenuRequested(const QPoint&)'),
-                         self.on_context_menuInbox)
+            self.ui.tableWidgetInbox.customContextMenuRequested.connect(
+                self.on_context_menuInbox)
         self.ui.tableWidgetInboxSubscriptions.setContextMenuPolicy(
-            QtCore.Qt.CustomContextMenu)
+            QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
         if connectSignal:
-            self.connect(self.ui.tableWidgetInboxSubscriptions, QtCore.SIGNAL(
-                         'customContextMenuRequested(const QPoint&)'),
-                         self.on_context_menuInbox)
+            self.ui.tableWidgetInboxSubscriptions\
+                .customContextMenuRequested.connect(self.on_context_menuInbox)
         self.ui.tableWidgetInboxChans.setContextMenuPolicy(
-            QtCore.Qt.CustomContextMenu)
+            QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
         if connectSignal:
-            self.connect(self.ui.tableWidgetInboxChans, QtCore.SIGNAL(
-                         'customContextMenuRequested(const QPoint&)'),
-                         self.on_context_menuInbox)
+            self.ui.tableWidgetInboxChans.customContextMenuRequested.connect(
+                self.on_context_menuInbox)
 
     def init_identities_popup_menu(self, connectSignal=True):
         # Popup menu for the Your Identities tab
-        self.ui.addressContextMenuToolbarYourIdentities = QtGui.QToolBar()
+        self.ui.addressContextMenuToolbarYourIdentities = QtWidgets.QToolBar()
         # Actions
         self.actionNewYourIdentities = self.ui.addressContextMenuToolbarYourIdentities.addAction(_translate(
             "MainWindow", "New"), self.on_action_YourIdentitiesNew)
@@ -289,11 +283,11 @@ class MyForm(settingsmixin.SMainWindow):
             self.on_action_MarkAllRead)
 
         self.ui.treeWidgetYourIdentities.setContextMenuPolicy(
-            QtCore.Qt.CustomContextMenu)
+            QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
         if connectSignal:
-            self.connect(self.ui.treeWidgetYourIdentities, QtCore.SIGNAL(
-                         'customContextMenuRequested(const QPoint&)'),
-                         self.on_context_menuYourIdentities)
+            self.ui.treeWidgetYourIdentities\
+                .customContextMenuRequested.connect(
+                    self.on_context_menuYourIdentities)
 
         # load all gui.menu plugins with prefix 'address'
         self.menu_plugins = {'address': []}
@@ -339,15 +333,14 @@ class MyForm(settingsmixin.SMainWindow):
             self.on_action_SpecialAddressBehaviorDialog)
 
         self.ui.treeWidgetChans.setContextMenuPolicy(
-            QtCore.Qt.CustomContextMenu)
+            QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
         if connectSignal:
-            self.connect(self.ui.treeWidgetChans, QtCore.SIGNAL(
-                'customContextMenuRequested(const QPoint&)'),
+            self.ui.treeWidgetChans.customContextMenuRequested.connect(
                 self.on_context_menuChan)
 
     def init_addressbook_popup_menu(self, connectSignal=True):
         # Popup menu for the Address Book page
-        self.ui.addressBookContextMenuToolbar = QtGui.QToolBar()
+        self.ui.addressBookContextMenuToolbar = QtWidgets.QToolBar()
         # Actions
         self.actionAddressBookSend = self.ui.addressBookContextMenuToolbar.addAction(
             _translate(
@@ -376,10 +369,9 @@ class MyForm(settingsmixin.SMainWindow):
             _translate(
                 "MainWindow", "Delete"), self.on_action_AddressBookDelete)
         self.ui.tableWidgetAddressBook.setContextMenuPolicy(
-            QtCore.Qt.CustomContextMenu)
+            QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
         if connectSignal:
-            self.connect(self.ui.tableWidgetAddressBook, QtCore.SIGNAL(
-                'customContextMenuRequested(const QPoint&)'),
+            self.ui.tableWidgetAddressBook.customContextMenuRequested.connect(
                 self.on_context_menuAddressBook)
 
     def init_subscriptions_popup_menu(self, connectSignal=True):
@@ -405,11 +397,11 @@ class MyForm(settingsmixin.SMainWindow):
             _translate("MainWindow", "Send message to this address"),
             self.on_action_Send)
         self.ui.treeWidgetSubscriptions.setContextMenuPolicy(
-            QtCore.Qt.CustomContextMenu)
+            QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
         if connectSignal:
-            self.connect(self.ui.treeWidgetSubscriptions, QtCore.SIGNAL(
-                'customContextMenuRequested(const QPoint&)'),
-                self.on_context_menuSubscriptions)
+            self.ui.treeWidgetSubscriptions\
+                .customContextMenuRequested.connect(
+                    self.on_context_menuSubscriptions)
 
     # pylint: disable=unused-argument
     def init_sent_popup_menu(self, connectSignal=True):
@@ -430,13 +422,14 @@ class MyForm(settingsmixin.SMainWindow):
 
     def rerenderTabTreeSubscriptions(self):
         treeWidget = self.ui.treeWidgetSubscriptions
-        folders = Ui_FolderWidget.folderWeight.keys()
+        # list(): dict.keys() is a view on Python 3 and has no .remove()
+        folders = list(Ui_FolderWidget.folderWeight)
         folders.remove("new")
 
         # sort ascending when creating
         if treeWidget.topLevelItemCount() == 0:
             treeWidget.header().setSortIndicator(
-                0, QtCore.Qt.AscendingOrder)
+                0, QtCore.Qt.SortOrder.AscendingOrder)
         # init dictionary
 
         db = getSortedSubscriptions(True)
@@ -521,12 +514,12 @@ class MyForm(settingsmixin.SMainWindow):
             treeWidget = self.ui.treeWidgetYourIdentities
         elif tab == 'chan':
             treeWidget = self.ui.treeWidgetChans
-        folders = Ui_FolderWidget.folderWeight.keys()
+        folders = list(Ui_FolderWidget.folderWeight)
 
         # sort ascending when creating
         if treeWidget.topLevelItemCount() == 0:
             treeWidget.header().setSortIndicator(
-                0, QtCore.Qt.AscendingOrder)
+                0, QtCore.Qt.SortOrder.AscendingOrder)
         # init dictionary
         db = {}
         enabled = {}
@@ -633,7 +626,7 @@ class MyForm(settingsmixin.SMainWindow):
         treeWidget.setSortingEnabled(True)
 
     def __init__(self, parent=None):
-        QtGui.QWidget.__init__(self, parent)
+        QtWidgets.QWidget.__init__(self, parent)
         self.ui = Ui_MainWindow()
         self.ui.setupUi(self)
 
@@ -643,6 +636,9 @@ class MyForm(settingsmixin.SMainWindow):
 
         # the last time that a message arrival sound was played
         self.lastSoundTime = datetime.now() - timedelta(days=1)
+        # QSoundEffect plays asynchronously, so it has to outlive the call
+        # that starts it -- see _qt_sound_player.
+        self._soundEffect = None
 
         # Ask the user if we may delete their old version 1 addresses if they
         # have any.
@@ -654,9 +650,11 @@ class MyForm(settingsmixin.SMainWindow):
                     "One of your addresses, %1, is an old version 1 address. "
                     "Version 1 addresses are no longer supported. "
                     "May we delete it now?").arg(addressInKeysFile)
-                reply = QtGui.QMessageBox.question(
-                    self, 'Message', displayMsg, QtGui.QMessageBox.Yes, QtGui.QMessageBox.No)
-                if reply == QtGui.QMessageBox.Yes:
+                reply = QtWidgets.QMessageBox.question(
+                    self, 'Message', displayMsg,
+                    QtWidgets.QMessageBox.StandardButton.Yes,
+                    QtWidgets.QMessageBox.StandardButton.No)
+                if reply == QtWidgets.QMessageBox.StandardButton.Yes:
                     config.remove_section(addressInKeysFile)
                     config.save()
 
@@ -700,65 +698,55 @@ class MyForm(settingsmixin.SMainWindow):
         self.rerenderSubscriptions()
 
         # Initialize the inbox search
-        QtCore.QObject.connect(self.ui.inboxSearchLineEdit, QtCore.SIGNAL(
-            "returnPressed()"), self.inboxSearchLineEditReturnPressed)
-        QtCore.QObject.connect(self.ui.inboxSearchLineEditSubscriptions, QtCore.SIGNAL(
-            "returnPressed()"), self.inboxSearchLineEditReturnPressed)
-        QtCore.QObject.connect(self.ui.inboxSearchLineEditChans, QtCore.SIGNAL(
-            "returnPressed()"), self.inboxSearchLineEditReturnPressed)
-        QtCore.QObject.connect(self.ui.inboxSearchLineEdit, QtCore.SIGNAL(
-            "textChanged(QString)"), self.inboxSearchLineEditUpdated)
-        QtCore.QObject.connect(self.ui.inboxSearchLineEditSubscriptions, QtCore.SIGNAL(
-            "textChanged(QString)"), self.inboxSearchLineEditUpdated)
-        QtCore.QObject.connect(self.ui.inboxSearchLineEditChans, QtCore.SIGNAL(
-            "textChanged(QString)"), self.inboxSearchLineEditUpdated)
+        for lineEdit in (
+            self.ui.inboxSearchLineEdit,
+            self.ui.inboxSearchLineEditSubscriptions,
+            self.ui.inboxSearchLineEditChans
+        ):
+            lineEdit.returnPressed.connect(
+                self.inboxSearchLineEditReturnPressed)
+            lineEdit.textChanged.connect(self.inboxSearchLineEditUpdated)
 
         # Initialize addressbook
-        QtCore.QObject.connect(self.ui.tableWidgetAddressBook, QtCore.SIGNAL(
-            "itemChanged(QTableWidgetItem *)"), self.tableWidgetAddressBookItemChanged)
+        self.ui.tableWidgetAddressBook.itemChanged.connect(
+            self.tableWidgetAddressBookItemChanged)
         # This is necessary for the completer to work if multiple recipients
-        QtCore.QObject.connect(self.ui.lineEditTo, QtCore.SIGNAL(
-            "cursorPositionChanged(int, int)"), self.ui.lineEditTo.completer().onCursorPositionChanged)
+        self.ui.lineEditTo.cursorPositionChanged.connect(
+            self.ui.lineEditTo.completer().onCursorPositionChanged)
 
         # show messages from message list
-        QtCore.QObject.connect(self.ui.tableWidgetInbox, QtCore.SIGNAL(
-            "itemSelectionChanged ()"), self.tableWidgetInboxItemClicked)
-        QtCore.QObject.connect(self.ui.tableWidgetInboxSubscriptions, QtCore.SIGNAL(
-            "itemSelectionChanged ()"), self.tableWidgetInboxItemClicked)
-        QtCore.QObject.connect(self.ui.tableWidgetInboxChans, QtCore.SIGNAL(
-            "itemSelectionChanged ()"), self.tableWidgetInboxItemClicked)
+        for messagelist in (
+            self.ui.tableWidgetInbox,
+            self.ui.tableWidgetInboxSubscriptions,
+            self.ui.tableWidgetInboxChans
+        ):
+            messagelist.itemSelectionChanged.connect(
+                self.tableWidgetInboxItemClicked)
 
         # tree address lists
-        QtCore.QObject.connect(self.ui.treeWidgetYourIdentities, QtCore.SIGNAL(
-            "itemSelectionChanged ()"), self.treeWidgetItemClicked)
-        QtCore.QObject.connect(self.ui.treeWidgetYourIdentities, QtCore.SIGNAL(
-            "itemChanged (QTreeWidgetItem *, int)"), self.treeWidgetItemChanged)
-        QtCore.QObject.connect(self.ui.treeWidgetSubscriptions, QtCore.SIGNAL(
-            "itemSelectionChanged ()"), self.treeWidgetItemClicked)
-        QtCore.QObject.connect(self.ui.treeWidgetSubscriptions, QtCore.SIGNAL(
-            "itemChanged (QTreeWidgetItem *, int)"), self.treeWidgetItemChanged)
-        QtCore.QObject.connect(self.ui.treeWidgetChans, QtCore.SIGNAL(
-            "itemSelectionChanged ()"), self.treeWidgetItemClicked)
-        QtCore.QObject.connect(self.ui.treeWidgetChans, QtCore.SIGNAL(
-            "itemChanged (QTreeWidgetItem *, int)"), self.treeWidgetItemChanged)
-        QtCore.QObject.connect(
-            self.ui.tabWidget, QtCore.SIGNAL("currentChanged(int)"),
-            self.tabWidgetCurrentChanged
-        )
+        for treeWidget in (
+            self.ui.treeWidgetYourIdentities,
+            self.ui.treeWidgetSubscriptions,
+            self.ui.treeWidgetChans
+        ):
+            treeWidget.itemSelectionChanged.connect(self.treeWidgetItemClicked)
+            treeWidget.itemChanged.connect(self.treeWidgetItemChanged)
+
+        self.ui.tabWidget.currentChanged.connect(self.tabWidgetCurrentChanged)
 
         # Put the colored icon on the status bar
-        # self.pushButtonStatusIcon.setIcon(QIcon(":/newPrefix/images/yellowicon.png"))
+        # self.pushButtonStatusIcon.setIcon(QIcon("newPrefix:images/yellowicon.png"))
         self.setStatusBar(BMStatusBar())
         self.statusbar = self.statusBar()
 
-        self.pushButtonStatusIcon = QtGui.QPushButton(self)
+        self.pushButtonStatusIcon = QtWidgets.QPushButton(self)
         self.pushButtonStatusIcon.setText('')
         self.pushButtonStatusIcon.setIcon(
-            QtGui.QIcon(':/newPrefix/images/redicon.png'))
+            QtGui.QIcon('newPrefix:images/redicon.png'))
         self.pushButtonStatusIcon.setFlat(True)
         self.statusbar.insertPermanentWidget(0, self.pushButtonStatusIcon)
-        QtCore.QObject.connect(self.pushButtonStatusIcon, QtCore.SIGNAL(
-            "clicked()"), self.click_pushButtonStatusIcon)
+        self.pushButtonStatusIcon.clicked.connect(
+            self.click_pushButtonStatusIcon)
 
         self.unreadCount = 0
 
@@ -777,39 +765,37 @@ class MyForm(settingsmixin.SMainWindow):
 
         self.UISignalThread = UISignaler.get()
 
-        QtCore.QObject.connect(self.UISignalThread, QtCore.SIGNAL(
-            "writeNewAddressToTable(PyQt_PyObject,PyQt_PyObject,PyQt_PyObject)"), self.writeNewAddressToTable)
-        QtCore.QObject.connect(self.UISignalThread, QtCore.SIGNAL(
-            "updateStatusBar(PyQt_PyObject)"), self.updateStatusBar)
-        QtCore.QObject.connect(self.UISignalThread, QtCore.SIGNAL(
-            "updateSentItemStatusByToAddress(PyQt_PyObject,PyQt_PyObject)"), self.updateSentItemStatusByToAddress)
-        QtCore.QObject.connect(self.UISignalThread, QtCore.SIGNAL(
-            "updateSentItemStatusByAckdata(PyQt_PyObject,PyQt_PyObject)"), self.updateSentItemStatusByAckdata)
-        QtCore.QObject.connect(self.UISignalThread, QtCore.SIGNAL(
-            "displayNewInboxMessage(PyQt_PyObject,PyQt_PyObject,PyQt_PyObject,PyQt_PyObject,PyQt_PyObject)"),
+        # Daemon -> GUI. Signal names are frozen in Contract 2; the queue
+        # command and the signal share a name except 'alert' -> displayAlert.
+        # updateNetworkStatusTab, updateNumberOf*Processed and
+        # rerenderBlackWhiteList are consumed by the networkstatus and
+        # blacklist tabs, which connect to them themselves.
+        self.UISignalThread.writeNewAddressToTable.connect(
+            self.writeNewAddressToTable)
+        self.UISignalThread.updateStatusBar.connect(self.updateStatusBar)
+        self.UISignalThread.updateSentItemStatusByToAddress.connect(
+            self.updateSentItemStatusByToAddress)
+        self.UISignalThread.updateSentItemStatusByAckdata.connect(
+            self.updateSentItemStatusByAckdata)
+        self.UISignalThread.displayNewInboxMessage.connect(
             self.displayNewInboxMessage)
-        QtCore.QObject.connect(self.UISignalThread, QtCore.SIGNAL(
-            "displayNewSentMessage(PyQt_PyObject,PyQt_PyObject,PyQt_PyObject,PyQt_PyObject,"
-            "PyQt_PyObject,PyQt_PyObject)"),
+        self.UISignalThread.displayNewSentMessage.connect(
             self.displayNewSentMessage)
-        QtCore.QObject.connect(self.UISignalThread, QtCore.SIGNAL(
-            "setStatusIcon(PyQt_PyObject)"), self.setStatusIcon)
-        QtCore.QObject.connect(self.UISignalThread, QtCore.SIGNAL(
-            "changedInboxUnread(PyQt_PyObject)"), self.changedInboxUnread)
-        QtCore.QObject.connect(self.UISignalThread, QtCore.SIGNAL(
-            "rerenderMessagelistFromLabels()"), self.rerenderMessagelistFromLabels)
-        QtCore.QObject.connect(self.UISignalThread, QtCore.SIGNAL(
-            "rerenderMessgelistToLabels()"), self.rerenderMessagelistToLabels)
-        QtCore.QObject.connect(self.UISignalThread, QtCore.SIGNAL(
-            "rerenderAddressBook()"), self.rerenderAddressBook)
-        QtCore.QObject.connect(self.UISignalThread, QtCore.SIGNAL(
-            "rerenderSubscriptions()"), self.rerenderSubscriptions)
-        QtCore.QObject.connect(self.UISignalThread, QtCore.SIGNAL(
-            "removeInboxRowByMsgid(PyQt_PyObject)"), self.removeInboxRowByMsgid)
-        QtCore.QObject.connect(self.UISignalThread, QtCore.SIGNAL(
-            "newVersionAvailable(PyQt_PyObject)"), self.newVersionAvailable)
-        QtCore.QObject.connect(self.UISignalThread, QtCore.SIGNAL(
-            "displayAlert(PyQt_PyObject,PyQt_PyObject,PyQt_PyObject)"), self.displayAlert)
+        self.UISignalThread.setStatusIcon.connect(self.setStatusIcon)
+        self.UISignalThread.changedInboxUnread.connect(self.changedInboxUnread)
+        self.UISignalThread.rerenderMessagelistFromLabels.connect(
+            self.rerenderMessagelistFromLabels)
+        # The Qt4 code spelled this signal "rerenderMessgelistToLabels", which
+        # never matched what UISignaler emits -- the slot has never fired.
+        self.UISignalThread.rerenderMessagelistToLabels.connect(
+            self.rerenderMessagelistToLabels)
+        self.UISignalThread.rerenderAddressBook.connect(self.rerenderAddressBook)
+        self.UISignalThread.rerenderSubscriptions.connect(
+            self.rerenderSubscriptions)
+        self.UISignalThread.removeInboxRowByMsgid.connect(
+            self.removeInboxRowByMsgid)
+        self.UISignalThread.newVersionAvailable.connect(self.newVersionAvailable)
+        self.UISignalThread.displayAlert.connect(self.displayAlert)
         self.UISignalThread.start()
 
         # Key press in tree view
@@ -842,11 +828,13 @@ class MyForm(settingsmixin.SMainWindow):
             TTL = HOUR
         elif TTL > MONTH:
             TTL = MONTH
-        self.ui.horizontalSliderTTL.setSliderPosition((TTL - HOUR) ** (1 / SLIDER_SCALING_EXPONENT))
+        # int(): sip used to silently truncate a float for an int slot,
+        # PyQt6 raises TypeError. int() truncates toward zero, as sip did.
+        self.ui.horizontalSliderTTL.setSliderPosition(
+            int((TTL - HOUR) ** (1 / SLIDER_SCALING_EXPONENT)))
         self.updateHumanFriendlyTTLDescription(TTL)
 
-        QtCore.QObject.connect(self.ui.horizontalSliderTTL, QtCore.SIGNAL(
-            "valueChanged(int)"), self.updateTTL)
+        self.ui.horizontalSliderTTL.valueChanged.connect(self.updateTTL)
 
         self.initSettings()
         self.resetNamecoinConnection()
@@ -881,7 +869,7 @@ class MyForm(settingsmixin.SMainWindow):
         if is_windows:  # Auto-startup for Windows
             RUN_PATH = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
             settings = QtCore.QSettings(
-                RUN_PATH, QtCore.QSettings.NativeFormat)
+                RUN_PATH, QtCore.QSettings.Format.NativeFormat)
             # In case the user moves the program and the registry entry is
             # no longer valid, this will delete the old registry entry.
             if startonlogon:
@@ -909,14 +897,12 @@ class MyForm(settingsmixin.SMainWindow):
             self.ui.labelHumanFriendlyTTLDescription.setText(
                 (
                     _translate(
-                        "MainWindow", "%n hour(s)", None,
-                        QtCore.QCoreApplication.CodecForTr,
-                        int(round(ttl / HOUR))
+                        "MainWindow", "%n hour(s)",
+                        n=int(round(ttl / HOUR))
                     )
                     + ", "
                     + _translate(
-                        "MainWindow", "not recommended for chans",
-                        None, QtCore.QCoreApplication.CodecForTr
+                        "MainWindow", "not recommended for chans"
                     )
                 )
             )
@@ -925,11 +911,7 @@ class MyForm(settingsmixin.SMainWindow):
         else:
             self.ui.labelHumanFriendlyTTLDescription.setText(
                 _translate(
-                    "MainWindow",
-                    "%n day(s)",
-                    None,
-                    QtCore.QCoreApplication.CodecForTr,
-                    int(round(ttl / DAY))))
+                    "MainWindow", "%n day(s)", n=int(round(ttl / DAY))))
             font.setBold(False)
         self.ui.labelHumanFriendlyTTLDescription.setStyleSheet(stylesheet)
         self.ui.labelHumanFriendlyTTLDescription.setFont(font)
@@ -942,7 +924,7 @@ class MyForm(settingsmixin.SMainWindow):
         else:
             self.show()
             self.setWindowState(
-                self.windowState() & ~QtCore.Qt.WindowMinimized | QtCore.Qt.WindowActive)
+                self.windowState() & ~QtCore.Qt.WindowState.WindowMinimized | QtCore.Qt.WindowState.WindowActive)
             self.raise_()
             self.activateWindow()
 
@@ -1015,17 +997,17 @@ class MyForm(settingsmixin.SMainWindow):
         if status != unread:
             return
 
-        widgets = [self.ui.tableWidgetInbox, self.ui.tableWidgetInboxChans]
+        others = [self.ui.tableWidgetInbox, self.ui.tableWidgetInboxChans]
         rrow = None
         try:
-            widgets.remove(widget)
-            related = widgets.pop()
+            others.remove(widget)
+            related = others.pop()
         except ValueError:
             pass
         else:
             # maybe use instead:
             # rrow = related.row(msgid), msgid should be QTableWidgetItem
-            # related = related.findItems(msgid, QtCore.Qt.MatchExactly),
+            # related = related.findItems(msgid, QtCore.Qt.MatchFlag.MatchExactly),
             # returns an empty list
             for rrow in range(related.rowCount()):
                 if related.item(rrow, 3).data() == msgid:
@@ -1059,9 +1041,9 @@ class MyForm(settingsmixin.SMainWindow):
                 totalUnread[fld] = count
         if widget in (
                 self.ui.treeWidgetSubscriptions, self.ui.treeWidgetChans):
-            widgets = (self.ui.treeWidgetYourIdentities,)
+            treeWidgets = (self.ui.treeWidgetYourIdentities,)
         else:
-            widgets = (
+            treeWidgets = (
                 self.ui.treeWidgetYourIdentities,
                 self.ui.treeWidgetSubscriptions, self.ui.treeWidgetChans
             )
@@ -1075,7 +1057,7 @@ class MyForm(settingsmixin.SMainWindow):
                 except KeyError:
                     broadcastsUnread[addr] = {fld: count}
 
-        for treeWidget in widgets:
+        for treeWidget in treeWidgets:
             root = treeWidget.invisibleRootItem()
             for i in range(root.childCount()):
                 addressItem = root.child(i)
@@ -1192,12 +1174,9 @@ class MyForm(settingsmixin.SMainWindow):
                 l10n.formatTimestamp(lastactiontime))
 
         items = [
-            MessageList_AddressWidget(
-                toAddress, str(acct.toLabel, 'utf-8')),
-            MessageList_AddressWidget(
-                fromAddress, str(acct.fromLabel, 'utf-8')),
-            MessageList_SubjectWidget(
-                str(subject), str(acct.subject, 'utf-8', 'replace')),
+            MessageList_AddressWidget(toAddress, acct.toLabel),
+            MessageList_AddressWidget(fromAddress, acct.fromLabel),
+            MessageList_SubjectWidget(subject, acct.subject),
             MessageList_TimeWidget(
                 statusText, False, lastactiontime, ackdata)]
         MyForm.addMessageListItem(tableWidget, items)
@@ -1218,13 +1197,9 @@ class MyForm(settingsmixin.SMainWindow):
         acct.parseMessage(toAddress, fromAddress, subject, "")
 
         items = [
-            MessageList_AddressWidget(
-                toAddress, str(acct.toLabel, 'utf-8'), not read),
-            MessageList_AddressWidget(
-                fromAddress, str(acct.fromLabel, 'utf-8'), not read),
-            MessageList_SubjectWidget(
-                str(subject), str(acct.subject, 'utf-8', 'replace'),
-                not read),
+            MessageList_AddressWidget(toAddress, acct.toLabel, not read),
+            MessageList_AddressWidget(fromAddress, acct.fromLabel, not read),
+            MessageList_SubjectWidget(subject, acct.subject, not read),
             MessageList_TimeWidget(
                 l10n.formatTimestamp(received), not read, received, msgid)
         ]
@@ -1254,7 +1229,7 @@ class MyForm(settingsmixin.SMainWindow):
             MyForm.addMessageListItemSent(tableWidget, *row)
 
         tableWidget.horizontalHeader().setSortIndicator(
-            3, QtCore.Qt.DescendingOrder)
+            3, QtCore.Qt.SortOrder.DescendingOrder)
         tableWidget.setSortingEnabled(True)
         tableWidget.horizontalHeaderItem(3).setText(
             _translate("MainWindow", "Sent"))
@@ -1297,7 +1272,7 @@ class MyForm(settingsmixin.SMainWindow):
                 msgid, received, read)
 
         tableWidget.horizontalHeader().setSortIndicator(
-            3, QtCore.Qt.DescendingOrder)
+            3, QtCore.Qt.SortOrder.DescendingOrder)
         tableWidget.setSortingEnabled(True)
         tableWidget.selectRow(0)
         tableWidget.horizontalHeaderItem(3).setText(
@@ -1307,11 +1282,9 @@ class MyForm(settingsmixin.SMainWindow):
     # create application indicator
     def appIndicatorInit(self, _app):
         self.initTrayIcon("can-icon-24px-red.png", _app)
-        traySignal = "activated(QSystemTrayIcon::ActivationReason)"
-        QtCore.QObject.connect(self.tray, QtCore.SIGNAL(
-            traySignal), self.__icon_activated)
+        self.tray.activated.connect(self.__icon_activated)
 
-        m = QtGui.QMenu()
+        m = QtWidgets.QMenu()
 
         self.actionStatus = QtGui.QAction(_translate(
             "MainWindow", "Not Connected"), m, checkable=False)
@@ -1457,7 +1430,9 @@ class MyForm(settingsmixin.SMainWindow):
     @staticmethod
     def sqlInit():
         """Adapters and converters for QT <-> sqlite"""
-        register_adapter(QtCore.QByteArray, str)
+        # bytes(), not str(): a msgid/ackdata is binary, and str(QByteArray)
+        # is its "b'...'" repr, which would silently never match a row.
+        register_adapter(QtCore.QByteArray, bytes)
 
     def indicatorInit(self):
         """
@@ -1473,15 +1448,44 @@ class MyForm(settingsmixin.SMainWindow):
             logger.warning("No indicator plugin found")
             self.indicatorUpdate = _noop_update
 
+    def _qt_sound_player(self, soundFilename):
+        """
+        Play a notification sound, never raising.
+
+        Qt6 removed ``QSound``; the replacement ``QSoundEffect`` is
+        object-based rather than a static ``play(path)``, plays
+        asynchronously -- so the object has to outlive this call and is
+        kept on the window -- and supports **wav only**.  Anything else is
+        a best-effort no-op.  A notification sound is a nicety: no failure
+        here may be allowed to take the window down.
+        """
+        if QSoundEffect is None:
+            return
+        if os.path.splitext(soundFilename)[1].lower() != '.wav':
+            logger.debug(
+                'QSoundEffect plays wav only, not playing %s', soundFilename)
+            return
+        try:
+            if self._soundEffect is None:
+                self._soundEffect = QSoundEffect(self)
+            self._soundEffect.setSource(
+                QtCore.QUrl.fromLocalFile(soundFilename))
+            self._soundEffect.play()
+        except Exception:
+            logger.warning(
+                'Could not play %s', soundFilename, exc_info=True)
+
     # initialise the message notifier
     def notifierInit(self):
         def _simple_notify(
                 title, subtitle, category, label=None, icon=None):
-            self.tray.showMessage(title, subtitle, 1, 2000)
+            self.tray.showMessage(
+                title, subtitle,
+                QtWidgets.QSystemTrayIcon.MessageIcon.Information, 2000)
 
         self._notifier = _simple_notify
-        # does nothing if isAvailable returns false
-        self._player = QtGui.QSound.play
+        # does nothing if QtMultimedia is unavailable
+        self._player = self._qt_sound_player
 
         if not get_plugins:
             return
@@ -1494,7 +1498,9 @@ class MyForm(settingsmixin.SMainWindow):
 
         self._theme_player = get_plugin('notification.sound', 'theme')
 
-        if not QtGui.QSound.isAvailable():
+        # QSoundEffect has no isAvailable(); "available" is "QtMultimedia
+        # imported" (Contract 1.7).
+        if QSoundEffect is None:
             _plugin = get_plugin(
                 'notification.sound', 'file', fallback='file.fallback')
             if _plugin:
@@ -1515,10 +1521,10 @@ class MyForm(settingsmixin.SMainWindow):
     # addressbook
     def addressbookKeyPressEvent(self, event):
         """Handle keypress event in addressbook widget"""
-        if event.key() == QtCore.Qt.Key_Delete:
+        if event.key() == QtCore.Qt.Key.Key_Delete:
             self.on_action_AddressBookDelete()
         else:
-            return QtGui.QTableWidget.keyPressEvent(
+            return QtWidgets.QTableWidget.keyPressEvent(
                 self.ui.tableWidgetAddressBook, event)
 
     # inbox / sent
@@ -1532,32 +1538,32 @@ class MyForm(settingsmixin.SMainWindow):
     def handleKeyPress(self, event, focus=None):
         """This method handles keypress events for all widgets on MyForm"""
         messagelist = self.getCurrentMessagelist()
-        if event.key() == QtCore.Qt.Key_Delete:
-            if isinstance(focus, (MessageView, QtGui.QTableWidget)):
+        if event.key() == QtCore.Qt.Key.Key_Delete:
+            if isinstance(focus, (MessageView, QtWidgets.QTableWidget)):
                 folder = self.getCurrentFolder()
                 if folder == "sent":
                     self.on_action_SentTrash()
                 else:
                     self.on_action_InboxTrash()
             event.ignore()
-        elif QtGui.QApplication.queryKeyboardModifiers() == QtCore.Qt.NoModifier:
-            if event.key() == QtCore.Qt.Key_N:
+        elif QtWidgets.QApplication.queryKeyboardModifiers() == QtCore.Qt.KeyboardModifier.NoModifier:
+            if event.key() == QtCore.Qt.Key.Key_N:
                 currentRow = messagelist.currentRow()
                 if currentRow < messagelist.rowCount() - 1:
                     messagelist.selectRow(currentRow + 1)
                 event.ignore()
-            elif event.key() == QtCore.Qt.Key_P:
+            elif event.key() == QtCore.Qt.Key.Key_P:
                 currentRow = messagelist.currentRow()
                 if currentRow > 0:
                     messagelist.selectRow(currentRow - 1)
                 event.ignore()
-            elif event.key() == QtCore.Qt.Key_R:
+            elif event.key() == QtCore.Qt.Key.Key_R:
                 if messagelist == self.ui.tableWidgetInboxChans:
                     self.on_action_InboxReplyChan()
                 else:
                     self.on_action_InboxReply()
                 event.ignore()
-            elif event.key() == QtCore.Qt.Key_C:
+            elif event.key() == QtCore.Qt.Key.Key_C:
                 currentAddress = self.getCurrentAccount()
                 if currentAddress:
                     self.setSendFromComboBox(currentAddress)
@@ -1569,7 +1575,7 @@ class MyForm(settingsmixin.SMainWindow):
                 )
                 self.ui.lineEditTo.setFocus()
                 event.ignore()
-            elif event.key() == QtCore.Qt.Key_F:
+            elif event.key() == QtCore.Qt.Key.Key_F:
                 try:
                     self.getCurrentSearchLine(retObj=True).setFocus()
                 except AttributeError:
@@ -1579,20 +1585,20 @@ class MyForm(settingsmixin.SMainWindow):
             return
         if isinstance(focus, MessageView):
             return MessageView.keyPressEvent(focus, event)
-        if isinstance(focus, QtGui.QTableWidget):
-            return QtGui.QTableWidget.keyPressEvent(focus, event)
-        if isinstance(focus, QtGui.QTreeWidget):
-            return QtGui.QTreeWidget.keyPressEvent(focus, event)
+        if isinstance(focus, QtWidgets.QTableWidget):
+            return QtWidgets.QTableWidget.keyPressEvent(focus, event)
+        if isinstance(focus, QtWidgets.QTreeWidget):
+            return QtWidgets.QTreeWidget.keyPressEvent(focus, event)
 
     # menu button 'manage keys'
     def click_actionManageKeys(self):
         if 'darwin' in sys.platform or 'linux' in sys.platform:
             if state.appdata == '':
-                # reply = QtGui.QMessageBox.information(self, 'keys.dat?','You
+                # reply = QtWidgets.QMessageBox.information(self, 'keys.dat?','You
                 # may manage your keys by editing the keys.dat file stored in
                 # the same directory as this program. It is important that you
                 # back up this file.', QMessageBox.Ok)
-                reply = QtGui.QMessageBox.information(
+                reply = QtWidgets.QMessageBox.information(
                     self,
                     'keys.dat?',
                     _translate(
@@ -1600,10 +1606,10 @@ class MyForm(settingsmixin.SMainWindow):
                         "You may manage your keys by editing the keys.dat file stored in the same directory"
                         "as this program. It is important that you back up this file."
                     ),
-                    QtGui.QMessageBox.Ok)
+                    QtWidgets.QMessageBox.StandardButton.Ok)
 
             else:
-                QtGui.QMessageBox.information(
+                QtWidgets.QMessageBox.information(
                     self,
                     'keys.dat?',
                     _translate(
@@ -1612,10 +1618,10 @@ class MyForm(settingsmixin.SMainWindow):
                         "\n %1 \n"
                         "It is important that you back up this file."
                     ).arg(state.appdata),
-                    QtGui.QMessageBox.Ok)
+                    QtWidgets.QMessageBox.StandardButton.Ok)
         elif sys.platform == 'win32' or sys.platform == 'win64':
             if state.appdata == '':
-                reply = QtGui.QMessageBox.question(
+                reply = QtWidgets.QMessageBox.question(
                     self,
                     _translate("MainWindow", "Open keys.dat?"),
                     _translate(
@@ -1624,10 +1630,10 @@ class MyForm(settingsmixin.SMainWindow):
                         "this program. It is important that you back up this file. "
                         "Would you like to open the file now? "
                         "(Be sure to close Bitmessage before making any changes.)"),
-                    QtGui.QMessageBox.Yes,
-                    QtGui.QMessageBox.No)
+                    QtWidgets.QMessageBox.StandardButton.Yes,
+                    QtWidgets.QMessageBox.StandardButton.No)
             else:
-                reply = QtGui.QMessageBox.question(
+                reply = QtWidgets.QMessageBox.question(
                     self,
                     _translate("MainWindow", "Open keys.dat?"),
                     _translate(
@@ -1635,18 +1641,18 @@ class MyForm(settingsmixin.SMainWindow):
                         "You may manage your keys by editing the keys.dat file stored in\n %1 \n"
                         "It is important that you back up this file. Would you like to open the file now?"
                         "(Be sure to close Bitmessage before making any changes.)").arg(state.appdata),
-                    QtGui.QMessageBox.Yes, QtGui.QMessageBox.No)
-            if reply == QtGui.QMessageBox.Yes:
+                    QtWidgets.QMessageBox.StandardButton.Yes, QtWidgets.QMessageBox.StandardButton.No)
+            if reply == QtWidgets.QMessageBox.StandardButton.Yes:
                 openKeysFile()
 
     # menu button 'delete all treshed messages'
     def click_actionDeleteAllTrashedMessages(self):
-        if QtGui.QMessageBox.question(
+        if QtWidgets.QMessageBox.question(
                 self,
                 _translate("MainWindow", "Delete trash?"),
                 _translate("MainWindow", "Are you sure you want to delete all trashed messages?"),
-                QtGui.QMessageBox.Yes,
-                QtGui.QMessageBox.No) == QtGui.QMessageBox.No:
+                QtWidgets.QMessageBox.StandardButton.Yes,
+                QtWidgets.QMessageBox.StandardButton.No) == QtWidgets.QMessageBox.StandardButton.No:
             return
         sqlStoredProcedure('deleteandvacuume')
         self.rerenderTabTreeMessages()
@@ -1671,9 +1677,9 @@ class MyForm(settingsmixin.SMainWindow):
     # menu button 'regenerate deterministic addresses'
     def click_actionRegenerateDeterministicAddresses(self):
         dialog = dialogs.RegenerateAddressesDialog(self)
-        if dialog.exec_():
+        if dialog.exec():
             if dialog.lineEditPassphrase.text() == "":
-                QtGui.QMessageBox.about(
+                QtWidgets.QMessageBox.about(
                     self, _translate("MainWindow", "bad passphrase"),
                     _translate(
                         "MainWindow",
@@ -1686,7 +1692,7 @@ class MyForm(settingsmixin.SMainWindow):
                 addressVersionNumber = int(
                     dialog.lineEditAddressVersionNumber.text())
             except:
-                QtGui.QMessageBox.about(
+                QtWidgets.QMessageBox.about(
                     self,
                     _translate("MainWindow", "Bad address version number"),
                     _translate(
@@ -1696,7 +1702,7 @@ class MyForm(settingsmixin.SMainWindow):
                     ))
                 return
             if addressVersionNumber < 3 or addressVersionNumber > 4:
-                QtGui.QMessageBox.about(
+                QtWidgets.QMessageBox.about(
                     self,
                     _translate("MainWindow", "Bad address version number"),
                     _translate(
@@ -1709,7 +1715,7 @@ class MyForm(settingsmixin.SMainWindow):
                 addressVersionNumber, streamNumberForAddress,
                 "regenerated deterministic address",
                 dialog.spinBoxNumberOfAddressesToMake.value(),
-                dialog.lineEditPassphrase.text().toUtf8(),
+                dialog.lineEditPassphrase.text().encode('utf-8'),
                 dialog.checkBoxEighteenByteRipe.isChecked()
             ))
             self.ui.tabWidget.setCurrentIndex(
@@ -1722,7 +1728,7 @@ class MyForm(settingsmixin.SMainWindow):
 
     def showConnectDialog(self):
         dialog = dialogs.ConnectDialog(self)
-        if dialog.exec_():
+        if dialog.exec():
             if dialog.radioButtonConnectNow.isChecked():
                 self.ui.updateNetworkSwitchMenuLabel(False)
                 config.remove_option(
@@ -1734,7 +1740,7 @@ class MyForm(settingsmixin.SMainWindow):
                 self._firstrun = False
 
     def changeEvent(self, event):
-        if event.type() == QtCore.QEvent.LanguageChange:
+        if event.type() == QtCore.QEvent.Type.LanguageChange:
             self.ui.retranslateUi(self)
             self.init_inbox_popup_menu(False)
             self.init_identities_popup_menu(False)
@@ -1743,18 +1749,18 @@ class MyForm(settingsmixin.SMainWindow):
             self.init_subscriptions_popup_menu(False)
             self.init_sent_popup_menu(False)
             self.ui.blackwhitelist.init_blacklist_popup_menu(False)
-        if event.type() == QtCore.QEvent.WindowStateChange:
-            if self.windowState() & QtCore.Qt.WindowMinimized:
+        if event.type() == QtCore.QEvent.Type.WindowStateChange:
+            if self.windowState() & QtCore.Qt.WindowState.WindowMinimized:
                 if (config.getboolean('bitmessagesettings', 'minimizetotray')
                         and 'darwin' not in sys.platform):
                     QtCore.QTimer.singleShot(0, self.appIndicatorHide)
-            elif event.oldState() & QtCore.Qt.WindowMinimized:
+            elif event.oldState() & QtCore.Qt.WindowState.WindowMinimized:
                 # The window state has just been changed to
                 # Normal/Maximised/FullScreen
                 pass
 
     def __icon_activated(self, reason):
-        if reason == QtGui.QSystemTrayIcon.Trigger:
+        if reason == QtWidgets.QSystemTrayIcon.ActivationReason.Trigger:
             self.actionShow.setChecked(not self.actionShow.isChecked())
             self.appIndicatorShowOrHideWindow()
 
@@ -1768,7 +1774,7 @@ class MyForm(settingsmixin.SMainWindow):
             return
 
         self.pushButtonStatusIcon.setIcon(
-            QtGui.QIcon(":/newPrefix/images/%sicon.png" % color))
+            QtGui.QIcon("newPrefix:images/%sicon.png" % color))
         state.statusIconColor = color
         if color == 'red':
             # if the connection is lost then show a notification
@@ -1824,7 +1830,7 @@ class MyForm(settingsmixin.SMainWindow):
 
     def initTrayIcon(self, iconFileName, _app):
         self.currentTrayIconFileName = iconFileName
-        self.tray = QtGui.QSystemTrayIcon(
+        self.tray = QtWidgets.QSystemTrayIcon(
             MyForm.calcTrayIcon(iconFileName,
                                 self.findInboxUnreadCount()),
             _app)
@@ -1835,12 +1841,12 @@ class MyForm(settingsmixin.SMainWindow):
 
     @staticmethod
     def calcTrayIcon(iconFileName, inboxUnreadCount):
-        pixmap = QtGui.QPixmap(":/newPrefix/images/" + iconFileName)
+        pixmap = QtGui.QPixmap("newPrefix:images/" + iconFileName)
         if inboxUnreadCount > 0:
             # choose font and calculate font parameters
             fontName = "Lucida"
             fontSize = 10
-            font = QtGui.QFont(fontName, fontSize, QtGui.QFont.Bold)
+            font = QtGui.QFont(fontName, fontSize, QtGui.QFont.Weight.Bold)
             fontMetrics = QtGui.QFontMetrics(font)
             # text
             txt = str(inboxUnreadCount)
@@ -1853,14 +1859,17 @@ class MyForm(settingsmixin.SMainWindow):
             if rect.width() > 20:
                 txt = "+"
                 fontSize = 15
-                font = QtGui.QFont(fontName, fontSize, QtGui.QFont.Bold)
+                font = QtGui.QFont(fontName, fontSize, QtGui.QFont.Weight.Bold)
                 fontMetrics = QtGui.QFontMetrics(font)
                 rect = fontMetrics.boundingRect(txt)
             # draw text
             painter = QtGui.QPainter()
             painter.begin(pixmap)
-            painter.setPen(
-                QtGui.QPen(QtGui.QColor(255, 0, 0), QtCore.Qt.SolidPattern))
+            # The old second argument was the SolidPattern brush style,
+            # which is the int 1 and bound to QPen's *width*, not to a
+            # style -- there is no QPen(brush, brushStyle) overload.
+            # Spell the width out.
+            painter.setPen(QtGui.QPen(QtGui.QColor(255, 0, 0), 1))
             painter.setFont(font)
             painter.drawText(24 - rect.right() - marginX, -rect.top() + marginY, txt)
             painter.end()
@@ -1904,14 +1913,16 @@ class MyForm(settingsmixin.SMainWindow):
                 continue
 
             for i in range(sent.rowCount()):
-                rowAddress = sent.item(i, 0).data(QtCore.Qt.UserRole)
+                rowAddress = sent.item(i, 0).data(QtCore.Qt.ItemDataRole.UserRole)
                 if toAddress == rowAddress:
                     sent.item(i, 3).setToolTip(textToDisplay)
+                    # str.find is the Python-3 equivalent of
+                    # QString.indexOf: both return -1 when absent.
                     try:
-                        newlinePosition = textToDisplay.indexOf('\n')
-                    except:
-                        # If someone misses adding a "_translate" to a string before passing it to this function,
-                        # this function won't receive a qstring which will cause an exception.
+                        newlinePosition = textToDisplay.find('\n')
+                    except AttributeError:
+                        # Someone missed a "_translate" and passed a
+                        # non-text object.
                         newlinePosition = 0
                     if newlinePosition > 1:
                         sent.item(i, 3).setText(
@@ -1920,8 +1931,11 @@ class MyForm(settingsmixin.SMainWindow):
                         sent.item(i, 3).setText(textToDisplay)
 
     def updateSentItemStatusByAckdata(self, ackdata, textToDisplay):
+        # MessageList_TimeWidget.data() hands back bytes (Contract 4.2), and
+        # the daemon puts an ackdata blob on the queue, so both sides are
+        # already bytes; only a stray str needs normalising.
         if isinstance(ackdata, str):
-            ackdata = QtCore.QByteArray(ackdata)
+            ackdata = ackdata.encode('utf-8', 'replace')
         for sent in (
             self.ui.tableWidgetInbox,
             self.ui.tableWidgetInboxSubscriptions,
@@ -1934,11 +1948,13 @@ class MyForm(settingsmixin.SMainWindow):
                 tableAckdata = sent.item(i, 3).data()
                 if ackdata == tableAckdata:
                     sent.item(i, 3).setToolTip(textToDisplay)
+                    # str.find is the Python-3 equivalent of
+                    # QString.indexOf: both return -1 when absent.
                     try:
-                        newlinePosition = textToDisplay.indexOf('\n')
-                    except:
-                        # If someone misses adding a "_translate" to a string before passing it to this function,
-                        # this function won't receive a qstring which will cause an exception.
+                        newlinePosition = textToDisplay.find('\n')
+                    except AttributeError:
+                        # Someone missed a "_translate" and passed a
+                        # non-text object.
                         newlinePosition = 0
                     if newlinePosition > 1:
                         sent.item(i, 3).setText(
@@ -1978,7 +1994,7 @@ class MyForm(settingsmixin.SMainWindow):
 
     def displayAlert(self, title, text, exitAfterUserClicksOk):
         self.updateStatusBar(text)
-        QtGui.QMessageBox.critical(self, title, text, QtGui.QMessageBox.Ok)
+        QtWidgets.QMessageBox.critical(self, title, text, QtWidgets.QMessageBox.StandardButton.Ok)
         if exitAfterUserClicksOk:
             os._exit(0)  # pylint: disable=protected-access
 
@@ -1999,13 +2015,10 @@ class MyForm(settingsmixin.SMainWindow):
     def rerenderAddressBook(self):
         def addRow(address, label, row_type):
             self.ui.tableWidgetAddressBook.insertRow(0)
-            newItemL = Ui_AddressBookWidgetItemLabel(address,
-                                                     str(label, 'utf-8'),
-                                                     row_type)
+            newItemL = Ui_AddressBookWidgetItemLabel(address, label, row_type)
             self.ui.tableWidgetAddressBook.setItem(0, 0, newItemL)
-            newItemA = Ui_AddressBookWidgetItemAddress(address,
-                                                       str(label, 'utf-8'),
-                                                       row_type)
+            newItemA = Ui_AddressBookWidgetItemAddress(
+                address, label, row_type)
             self.ui.tableWidgetAddressBook.setItem(0, 1, newItemA)
 
         oldRows = {}
@@ -2014,7 +2027,7 @@ class MyForm(settingsmixin.SMainWindow):
             oldRows[item.address] = [item.label, item.type, i]
 
         if self.ui.tableWidgetAddressBook.rowCount() == 0:
-            self.ui.tableWidgetAddressBook.horizontalHeader().setSortIndicator(0, QtCore.Qt.AscendingOrder)
+            self.ui.tableWidgetAddressBook.horizontalHeader().setSortIndicator(0, QtCore.Qt.SortOrder.AscendingOrder)
         if self.ui.tableWidgetAddressBook.isSortingEnabled():
             self.ui.tableWidgetAddressBook.setSortingEnabled(False)
 
@@ -2046,11 +2059,12 @@ class MyForm(settingsmixin.SMainWindow):
                 self.ui.tableWidgetAddressBook.removeRow(oldRows[address][2])
         for address in newRows:
             addRow(address, newRows[address][0], newRows[address][1])
-            completerList.append(str(newRows[address][0], encoding="UTF-8") + " <" + address + ">")
+            completerList.append(
+                newRows[address][0] + " <" + address + ">")
 
         # sort
         self.ui.tableWidgetAddressBook.sortByColumn(
-            0, QtCore.Qt.AscendingOrder)
+            0, QtCore.Qt.SortOrder.AscendingOrder)
         self.ui.tableWidgetAddressBook.setSortingEnabled(True)
         self.ui.lineEditTo.completer().model().setStringList(completerList)
 
@@ -2058,7 +2072,7 @@ class MyForm(settingsmixin.SMainWindow):
         self.rerenderTabTreeSubscriptions()
 
     def click_pushButtonTTL(self):
-        QtGui.QMessageBox.information(
+        QtWidgets.QMessageBox.information(
             self,
             'Time To Live',
             _translate(
@@ -2067,7 +2081,7 @@ class MyForm(settingsmixin.SMainWindow):
                  ,it will resend the message automatically. The longer the Time-To-Live, the
                  more work your computer must do to send the message.
                  A Time-To-Live of four or five days is often appropriate."""),
-            QtGui.QMessageBox.Ok)
+            QtWidgets.QMessageBox.StandardButton.Ok)
 
     def click_pushButtonClear(self):
         self.ui.lineEditSubject.setText("")
@@ -2076,7 +2090,8 @@ class MyForm(settingsmixin.SMainWindow):
         self.ui.comboBoxSendFrom.setCurrentIndex(0)
 
     def click_pushButtonSend(self):
-        encoding = 3 if QtGui.QApplication.queryKeyboardModifiers() & QtCore.Qt.ShiftModifier else 2
+        encoding = 3 if QtWidgets.QApplication.queryKeyboardModifiers() \
+            & QtCore.Qt.KeyboardModifier.ShiftModifier else 2
 
         self.statusbar.clearMessage()
 
@@ -2084,22 +2099,20 @@ class MyForm(settingsmixin.SMainWindow):
                 self.ui.tabWidgetSend.indexOf(self.ui.sendDirect):
             # message to specific people
             sendMessageToPeople = True
-            fromAddress = str(self.ui.comboBoxSendFrom.itemData(
+            fromAddress = self.ui.comboBoxSendFrom.itemData(
                 self.ui.comboBoxSendFrom.currentIndex(),
-                QtCore.Qt.UserRole).toString())
-            toAddresses = str(self.ui.lineEditTo.text().toUtf8())
-            subject = str(self.ui.lineEditSubject.text().toUtf8())
-            message = str(
-                self.ui.textEditMessage.document().toPlainText().toUtf8())
+                QtCore.Qt.ItemDataRole.UserRole) or ''
+            toAddresses = self.ui.lineEditTo.text()
+            subject = self.ui.lineEditSubject.text()
+            message = self.ui.textEditMessage.document().toPlainText()
         else:
             # broadcast message
             sendMessageToPeople = False
-            fromAddress = str(self.ui.comboBoxSendFromBroadcast.itemData(
+            fromAddress = self.ui.comboBoxSendFromBroadcast.itemData(
                 self.ui.comboBoxSendFromBroadcast.currentIndex(),
-                QtCore.Qt.UserRole).toString())
-            subject = str(self.ui.lineEditSubjectBroadcast.text().toUtf8())
-            message = str(
-                self.ui.textEditMessageBroadcast.document().toPlainText().toUtf8())
+                QtCore.Qt.ItemDataRole.UserRole) or ''
+            subject = self.ui.lineEditSubjectBroadcast.text()
+            message = self.ui.textEditMessageBroadcast.document().toPlainText()
         """
         The whole network message must fit in 2^18 bytes.
         Let's assume 500 bytes of overhead. If someone wants to get that
@@ -2108,7 +2121,7 @@ class MyForm(settingsmixin.SMainWindow):
         users can send messages of any length.
         """  # pylint: disable=pointless-string-statement
         if len(message) > (2 ** 18 - 500):
-            QtGui.QMessageBox.about(
+            QtWidgets.QMessageBox.about(
                 self, _translate("MainWindow", "Message too long"),
                 _translate(
                     "MainWindow",
@@ -2140,14 +2153,16 @@ class MyForm(settingsmixin.SMainWindow):
                             subject = acct.subject
                             toAddress = acct.toAddress
                         else:
-                            if QtGui.QMessageBox.question(
+                            if QtWidgets.QMessageBox.question(
                                     self,
                                     "Sending an email?",
                                     _translate(
                                         "MainWindow",
                                         "You are trying to send an email instead of a bitmessage. "
                                         "This requires registering with a gateway. Attempt to register?"),
-                                    QtGui.QMessageBox.Yes | QtGui.QMessageBox.No) != QtGui.QMessageBox.Yes:
+                                    QtWidgets.QMessageBox.StandardButton.Yes
+                                    | QtWidgets.QMessageBox.StandardButton.No
+                            ) != QtWidgets.QMessageBox.StandardButton.Yes:
                                 continue
                             email = acct.getLabel()
                             if email[-14:] != "@mailchuck.com":  # attempt register
@@ -2172,10 +2187,6 @@ class MyForm(settingsmixin.SMainWindow):
                             return
                     status, addressVersionNumber, streamNumber = decodeAddress(toAddress)[:3]
                     if status != 'success':
-                        try:
-                            toAddress = str(toAddress, 'utf-8', 'ignore')
-                        except:
-                            pass
                         logger.error('Error: Could not decode recipient address ' + toAddress + ':' + status)
 
                         if status == 'missingbm':
@@ -2245,7 +2256,7 @@ class MyForm(settingsmixin.SMainWindow):
                         toAddress = addBMIfNotPresent(toAddress)
 
                         if addressVersionNumber > 4 or addressVersionNumber <= 1:
-                            QtGui.QMessageBox.about(
+                            QtWidgets.QMessageBox.about(
                                 self,
                                 _translate("MainWindow", "Address version number"),
                                 _translate(
@@ -2255,7 +2266,7 @@ class MyForm(settingsmixin.SMainWindow):
                                 ).arg(toAddress).arg(str(addressVersionNumber)))
                             continue
                         if streamNumber > 1 or streamNumber == 0:
-                            QtGui.QMessageBox.about(
+                            QtWidgets.QMessageBox.about(
                                 self,
                                 _translate("MainWindow", "Stream number"),
                                 _translate(
@@ -2347,7 +2358,7 @@ class MyForm(settingsmixin.SMainWindow):
             ))
 
     def click_pushButtonFetchNamecoinID(self):
-        identities = str(self.ui.lineEditTo.text().toUtf8()).split(";")
+        identities = self.ui.lineEditTo.text().split(";")
         err, addr = self.namecoin.query(identities[-1].strip())
         if err is not None:
             self.updateStatusBar(
@@ -2377,17 +2388,19 @@ class MyForm(settingsmixin.SMainWindow):
                 addressInKeysFile, 'enabled')
             isMaillinglist = config.safeGetBoolean(addressInKeysFile, 'mailinglist')
             if isEnabled and not isMaillinglist:
-                label = str(config.get(addressInKeysFile, 'label'), 'utf-8', 'ignore').strip()
+                label = config.get(addressInKeysFile, 'label').strip()
                 if label == "":
                     label = addressInKeysFile
-                self.ui.comboBoxSendFrom.addItem(avatarize(addressInKeysFile), label, addressInKeysFile)
-#        self.ui.comboBoxSendFrom.model().sort(1, Qt.AscendingOrder)
+                self.ui.comboBoxSendFrom.addItem(
+                    avatarize(addressInKeysFile), label, addressInKeysFile)
+#        self.ui.comboBoxSendFrom.model().sort(
+#            1, QtCore.Qt.SortOrder.AscendingOrder)
         for i in range(self.ui.comboBoxSendFrom.count()):
-            address = str(self.ui.comboBoxSendFrom.itemData(
-                i, QtCore.Qt.UserRole).toString())
+            address = self.ui.comboBoxSendFrom.itemData(
+                i, QtCore.Qt.ItemDataRole.UserRole) or ''
             self.ui.comboBoxSendFrom.setItemData(
                 i, AccountColor(address).accountColor(),
-                QtCore.Qt.ForegroundRole)
+                QtCore.Qt.ItemDataRole.ForegroundRole)
         self.ui.comboBoxSendFrom.insertItem(0, '', '')
         if self.ui.comboBoxSendFrom.count() == 2:
             self.ui.comboBoxSendFrom.setCurrentIndex(1)
@@ -2401,16 +2414,17 @@ class MyForm(settingsmixin.SMainWindow):
                 addressInKeysFile, 'enabled')
             isChan = config.safeGetBoolean(addressInKeysFile, 'chan')
             if isEnabled and not isChan:
-                label = str(config.get(addressInKeysFile, 'label'), 'utf-8', 'ignore').strip()
+                label = config.get(addressInKeysFile, 'label').strip()
                 if label == "":
                     label = addressInKeysFile
-                self.ui.comboBoxSendFromBroadcast.addItem(avatarize(addressInKeysFile), label, addressInKeysFile)
+                self.ui.comboBoxSendFromBroadcast.addItem(
+                    avatarize(addressInKeysFile), label, addressInKeysFile)
         for i in range(self.ui.comboBoxSendFromBroadcast.count()):
-            address = str(self.ui.comboBoxSendFromBroadcast.itemData(
-                i, QtCore.Qt.UserRole).toString())
+            address = self.ui.comboBoxSendFromBroadcast.itemData(
+                i, QtCore.Qt.ItemDataRole.UserRole) or ''
             self.ui.comboBoxSendFromBroadcast.setItemData(
                 i, AccountColor(address).accountColor(),
-                QtCore.Qt.ForegroundRole)
+                QtCore.Qt.ItemDataRole.ForegroundRole)
         self.ui.comboBoxSendFromBroadcast.insertItem(0, '', '')
         if self.ui.comboBoxSendFromBroadcast.count() == 2:
             self.ui.comboBoxSendFromBroadcast.setCurrentIndex(1)
@@ -2506,8 +2520,7 @@ class MyForm(settingsmixin.SMainWindow):
                 'bitmessagesettings', 'showtraynotifications'):
             self.notifierShow(
                 _translate("MainWindow", "New Message"),
-                _translate("MainWindow", "From %1").arg(
-                    str(acct.fromLabel, 'utf-8')),
+                _translate("MainWindow", "From %1").arg(acct.fromLabel),
                 sound.SOUND_UNKNOWN
             )
         if self.getCurrentAccount() is not None and (
@@ -2522,7 +2535,7 @@ class MyForm(settingsmixin.SMainWindow):
             if acct.feedback != GatewayAccount.ALL_OK:
                 if acct.feedback == GatewayAccount.REGISTRATION_DENIED:
                     dialogs.EmailGatewayDialog(
-                        self, config, acct).exec_()
+                        self, config, acct).exec()
                 # possible other branches?
         except AttributeError:
             pass
@@ -2530,7 +2543,7 @@ class MyForm(settingsmixin.SMainWindow):
     def click_pushButtonAddAddressBook(self, dialog=None):
         if not dialog:
             dialog = dialogs.AddAddressDialog(self)
-        dialog.exec_()
+        dialog.exec()
         try:
             address, label = dialog.data
         except AttributeError:
@@ -2575,7 +2588,7 @@ class MyForm(settingsmixin.SMainWindow):
 
     def click_pushButtonAddSubscription(self):
         dialog = dialogs.NewSubscriptionDialog(self)
-        dialog.exec_()
+        dialog.exec()
         try:
             address, label = dialog.data
         except AttributeError:
@@ -2604,19 +2617,19 @@ class MyForm(settingsmixin.SMainWindow):
                 ))
 
     def click_pushButtonStatusIcon(self):
-        dialogs.IconGlossaryDialog(self, config=config).exec_()
+        dialogs.IconGlossaryDialog(self, config=config).exec()
 
     def click_actionHelp(self):
-        dialogs.HelpDialog(self).exec_()
+        dialogs.HelpDialog(self).exec()
 
     def click_actionSupport(self):
         support.createSupportMessage(self)
 
     def click_actionAbout(self):
-        dialogs.AboutDialog(self).exec_()
+        dialogs.AboutDialog(self).exec()
 
     def click_actionSettings(self):
-        dialogs.SettingsDialog(self, firstrun=self._firstrun).exec_()
+        dialogs.SettingsDialog(self, firstrun=self._firstrun).exec()
 
     def on_action_Send(self):
         """Send message to current selected address"""
@@ -2636,7 +2649,7 @@ class MyForm(settingsmixin.SMainWindow):
     def on_action_EmailGatewayDialog(self):
         dialog = dialogs.EmailGatewayDialog(self, config=config)
         # For Modal dialogs
-        dialog.exec_()
+        dialog.exec()
         try:
             acct = dialog.data
         except AttributeError:
@@ -2645,8 +2658,7 @@ class MyForm(settingsmixin.SMainWindow):
         # Only settings remain here
         acct.settings()
         for i in range(self.ui.comboBoxSendFrom.count()):
-            if str(self.ui.comboBoxSendFrom.itemData(i).toPyObject()) \
-                    == acct.fromAddress:
+            if self.ui.comboBoxSendFrom.itemData(i) == acct.fromAddress:
                 self.ui.comboBoxSendFrom.setCurrentIndex(i)
                 break
         else:
@@ -2664,13 +2676,13 @@ class MyForm(settingsmixin.SMainWindow):
         self.ui.textEditMessage.setFocus()
 
     def on_action_MarkAllRead(self):
-        if QtGui.QMessageBox.question(
+        if QtWidgets.QMessageBox.question(
                 self, "Marking all messages as read?",
                 _translate(
                     "MainWindow",
                     "Are you sure you would like to mark all messages read?"
-                ), QtGui.QMessageBox.Yes | QtGui.QMessageBox.No
-        ) != QtGui.QMessageBox.Yes:
+                ), QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No
+        ) != QtWidgets.QMessageBox.StandardButton.Yes:
             return
         tableWidget = self.getCurrentMessagelist()
 
@@ -2681,7 +2693,7 @@ class MyForm(settingsmixin.SMainWindow):
         msgids = []
         for i in range(0, idCount):
             msgids.append(tableWidget.item(i, 3).data())
-            for col in xrange(tableWidget.columnCount()):
+            for col in range(tableWidget.columnCount()):
                 tableWidget.item(i, col).setUnread(False)
 
         markread = sqlExecuteChunked(
@@ -2698,7 +2710,7 @@ class MyForm(settingsmixin.SMainWindow):
     def network_switch(self):
         dontconnect_option = not config.safeGetBoolean(
             'bitmessagesettings', 'dontconnect')
-        reply = QtGui.QMessageBox.question(
+        reply = QtWidgets.QMessageBox.question(
             self, _translate("MainWindow", "Disconnecting")
             if dontconnect_option else _translate("MainWindow", "Connecting"),
             _translate(
@@ -2707,9 +2719,9 @@ class MyForm(settingsmixin.SMainWindow):
             ) if dontconnect_option else _translate(
                 "MainWindow",
                 "Bitmessage will now start connecting to network. Are you sure?"
-            ), QtGui.QMessageBox.Yes | QtGui.QMessageBox.Cancel,
-            QtGui.QMessageBox.Cancel)
-        if reply != QtGui.QMessageBox.Yes:
+            ), QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.Cancel,
+            QtWidgets.QMessageBox.StandardButton.Cancel)
+        if reply != QtWidgets.QMessageBox.StandardButton.Yes:
             return
         config.set(
             'bitmessagesettings', 'dontconnect', str(dontconnect_option))
@@ -2736,48 +2748,45 @@ class MyForm(settingsmixin.SMainWindow):
 
         # C PoW currently doesn't support interrupting and OpenCL is untested
         if getPowType() == "python" and (powQueueSize() > 0 or pendingUpload() > 0):
-            reply = QtGui.QMessageBox.question(
+            reply = QtWidgets.QMessageBox.question(
                 self, _translate("MainWindow", "Proof of work pending"),
                 _translate(
-                    "MainWindow",
-                    "%n object(s) pending proof of work", None,
-                    QtCore.QCoreApplication.CodecForTr, powQueueSize())
+                    "MainWindow", "%n object(s) pending proof of work",
+                    n=powQueueSize())
                 + ", "
                 + _translate(
-                    "MainWindow",
-                    "%n object(s) waiting to be distributed", None,
-                    QtCore.QCoreApplication.CodecForTr, pendingUpload())
+                    "MainWindow", "%n object(s) waiting to be distributed",
+                    n=pendingUpload())
                 + "\n\n"
                 + _translate(
                     "MainWindow", "Wait until these tasks finish?"),
-                QtGui.QMessageBox.Yes | QtGui.QMessageBox.No
-                | QtGui.QMessageBox.Cancel, QtGui.QMessageBox.Cancel)
-            if reply == QtGui.QMessageBox.No:
+                QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No
+                | QtWidgets.QMessageBox.StandardButton.Cancel, QtWidgets.QMessageBox.StandardButton.Cancel)
+            if reply == QtWidgets.QMessageBox.StandardButton.No:
                 waitForPow = False
-            elif reply == QtGui.QMessageBox.Cancel:
+            elif reply == QtWidgets.QMessageBox.StandardButton.Cancel:
                 return
 
         if pendingDownload() > 0:
-            reply = QtGui.QMessageBox.question(
+            reply = QtWidgets.QMessageBox.question(
                 self, _translate("MainWindow", "Synchronisation pending"),
                 _translate(
                     "MainWindow",
                     "Bitmessage hasn't synchronised with the network,"
                     " %n object(s) to be downloaded. If you quit now,"
                     " it may cause delivery delays. Wait until the"
-                    " synchronisation finishes?", None,
-                    QtCore.QCoreApplication.CodecForTr, pendingDownload()
+                    " synchronisation finishes?", n=pendingDownload()
                 ),
-                QtGui.QMessageBox.Yes | QtGui.QMessageBox.No
-                | QtGui.QMessageBox.Cancel, QtGui.QMessageBox.Cancel)
-            if reply == QtGui.QMessageBox.Yes:
+                QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No
+                | QtWidgets.QMessageBox.StandardButton.Cancel, QtWidgets.QMessageBox.StandardButton.Cancel)
+            if reply == QtWidgets.QMessageBox.StandardButton.Yes:
                 self.wait = waitForSync = True
-            elif reply == QtGui.QMessageBox.Cancel:
+            elif reply == QtWidgets.QMessageBox.StandardButton.Cancel:
                 return
 
         if state.statusIconColor == 'red' and not config.safeGetBoolean(
                 'bitmessagesettings', 'dontconnect'):
-            reply = QtGui.QMessageBox.question(
+            reply = QtWidgets.QMessageBox.question(
                 self, _translate("MainWindow", "Not connected"),
                 _translate(
                     "MainWindow",
@@ -2785,12 +2794,12 @@ class MyForm(settingsmixin.SMainWindow):
                     " quit now, it may cause delivery delays. Wait until"
                     " connected and the synchronisation finishes?"
                 ),
-                QtGui.QMessageBox.Yes | QtGui.QMessageBox.No
-                | QtGui.QMessageBox.Cancel, QtGui.QMessageBox.Cancel)
-            if reply == QtGui.QMessageBox.Yes:
+                QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No
+                | QtWidgets.QMessageBox.StandardButton.Cancel, QtWidgets.QMessageBox.StandardButton.Cancel)
+            if reply == QtWidgets.QMessageBox.StandardButton.Yes:
                 waitForConnection = True
                 self.wait = waitForSync = True
-            elif reply == QtGui.QMessageBox.Cancel:
+            elif reply == QtWidgets.QMessageBox.StandardButton.Cancel:
                 return
 
         self.quitAccepted = True
@@ -2804,7 +2813,7 @@ class MyForm(settingsmixin.SMainWindow):
             while state.statusIconColor == 'red':
                 time.sleep(0.5)
                 QtCore.QCoreApplication.processEvents(
-                    QtCore.QEventLoop.AllEvents, 1000
+                    QtCore.QEventLoop.ProcessEventsFlag.AllEvents, 1000
                 )
 
         # this probably will not work correctly, because there is a delay
@@ -2816,7 +2825,7 @@ class MyForm(settingsmixin.SMainWindow):
             while pendingDownload() > 0:
                 time.sleep(0.5)
                 QtCore.QCoreApplication.processEvents(
-                    QtCore.QEventLoop.AllEvents, 1000
+                    QtCore.QEventLoop.ProcessEventsFlag.AllEvents, 1000
                 )
 
         if waitForPow:
@@ -2831,24 +2840,24 @@ class MyForm(settingsmixin.SMainWindow):
                 if curWorkerQueue > 0:
                     self.updateStatusBar(_translate(
                         "MainWindow", "Waiting for PoW to finish... %1%"
-                    ).arg(50 * (maxWorkerQueue - curWorkerQueue)
-                          / maxWorkerQueue))
+                    ).arg(int(50 * (maxWorkerQueue - curWorkerQueue)
+                              / maxWorkerQueue)))
                     time.sleep(0.5)
                     QtCore.QCoreApplication.processEvents(
-                        QtCore.QEventLoop.AllEvents, 1000
+                        QtCore.QEventLoop.ProcessEventsFlag.AllEvents, 1000
                     )
 
             self.updateStatusBar(_translate(
                 "MainWindow", "Shutting down Pybitmessage... %1%").arg(50))
 
             QtCore.QCoreApplication.processEvents(
-                QtCore.QEventLoop.AllEvents, 1000
+                QtCore.QEventLoop.ProcessEventsFlag.AllEvents, 1000
             )
             if maxWorkerQueue > 0:
                 # a bit of time so that the hashHolder is populated
                 time.sleep(0.5)
             QtCore.QCoreApplication.processEvents(
-                QtCore.QEventLoop.AllEvents, 1000
+                QtCore.QEventLoop.ProcessEventsFlag.AllEvents, 1000
             )
 
             # check if upload (of objects created locally) pending
@@ -2863,21 +2872,21 @@ class MyForm(settingsmixin.SMainWindow):
                 ).arg(int(50 + 20 * (pendingUpload() / maxPendingUpload))))
                 time.sleep(0.5)
                 QtCore.QCoreApplication.processEvents(
-                    QtCore.QEventLoop.AllEvents, 1000
+                    QtCore.QEventLoop.ProcessEventsFlag.AllEvents, 1000
                 )
 
             QtCore.QCoreApplication.processEvents(
-                QtCore.QEventLoop.AllEvents, 1000
+                QtCore.QEventLoop.ProcessEventsFlag.AllEvents, 1000
             )
         QtCore.QCoreApplication.processEvents(
-            QtCore.QEventLoop.AllEvents, 1000
+            QtCore.QEventLoop.ProcessEventsFlag.AllEvents, 1000
         )
 
         # save state and geometry self and all widgets
         self.updateStatusBar(_translate(
             "MainWindow", "Saving settings... %1%").arg(70))
         QtCore.QCoreApplication.processEvents(
-            QtCore.QEventLoop.AllEvents, 1000
+            QtCore.QEventLoop.ProcessEventsFlag.AllEvents, 1000
         )
         self.saveSettings()
         for _, obj in self.ui.__dict__.items():
@@ -2890,7 +2899,7 @@ class MyForm(settingsmixin.SMainWindow):
         self.updateStatusBar(_translate(
             "MainWindow", "Shutting down core... %1%").arg(80))
         QtCore.QCoreApplication.processEvents(
-            QtCore.QEventLoop.AllEvents, 1000
+            QtCore.QEventLoop.ProcessEventsFlag.AllEvents, 1000
         )
         shutdown.doCleanShutdown()
 
@@ -2932,7 +2941,7 @@ class MyForm(settingsmixin.SMainWindow):
 
         lines = messageText.split('\n')
         totalLines = len(lines)
-        for i in xrange(totalLines):
+        for i in range(totalLines):
             if 'Message ostensibly from ' in lines[i]:
                 lines[i] = '<p style="font-size: 12px; color: grey;">%s</span></p>' % (
                     lines[i])
@@ -2943,8 +2952,7 @@ class MyForm(settingsmixin.SMainWindow):
                 lines[i] = '<br><br>'
         content = ' '.join(lines)  # To keep the whitespace between lines
         content = shared.fixPotentiallyInvalidUTF8Data(content)
-        content = str(content, 'utf-8)')
-        textEdit.setHtml(QtCore.QString(content))
+        textEdit.setHtml(content)
 
     def on_action_InboxMarkUnread(self):
         tableWidget = self.getCurrentMessagelist()
@@ -3013,7 +3021,7 @@ class MyForm(settingsmixin.SMainWindow):
             self.ui.comboBoxSendFrom, self.ui.comboBoxSendFromBroadcast
         ):
             for i in range(box.count()):
-                if str(box.itemData(i).toPyObject()) == address:
+                if box.itemData(i) == address:
                     box.setCurrentIndex(i)
                     break
             else:
@@ -3070,23 +3078,23 @@ class MyForm(settingsmixin.SMainWindow):
             )
 #            toAddressAtCurrentInboxRow = fromAddressAtCurrentInboxRow
         elif not config.has_section(toAddressAtCurrentInboxRow):
-            QtGui.QMessageBox.information(
+            QtWidgets.QMessageBox.information(
                 self, _translate("MainWindow", "Address is gone"),
                 _translate(
                     "MainWindow",
                     "Bitmessage cannot find your address %1. Perhaps you"
                     " removed it?"
-                ).arg(toAddressAtCurrentInboxRow), QtGui.QMessageBox.Ok)
+                ).arg(toAddressAtCurrentInboxRow), QtWidgets.QMessageBox.StandardButton.Ok)
         elif not config.getboolean(
                 toAddressAtCurrentInboxRow, 'enabled'):
-            QtGui.QMessageBox.information(
+            QtWidgets.QMessageBox.information(
                 self, _translate("MainWindow", "Address disabled"),
                 _translate(
                     "MainWindow",
                     "Error: The address from which you are trying to send"
                     " is disabled. You\'ll have to enable it on the"
                     " \'Your Identities\' tab before using it."
-                ), QtGui.QMessageBox.Ok)
+                ), QtWidgets.QMessageBox.StandardButton.Ok)
         else:
             self.setBroadcastEnablementDependingOnWhetherThisIsAMailingListAddress(toAddressAtCurrentInboxRow)
             broadcast_tab_index = self.ui.tabWidgetSend.indexOf(
@@ -3127,8 +3135,7 @@ class MyForm(settingsmixin.SMainWindow):
 
         self.setSendFromComboBox(toAddressAtCurrentInboxRow)
 
-        quotedText = MyForm.quoted_text(
-            str(messageAtCurrentInboxRow, 'utf-8', 'replace'))
+        quotedText = MyForm.quoted_text(messageAtCurrentInboxRow)
         widget['message'].setPlainText(quotedText)
         if acct.subject[0:3] in ('Re:', 'RE:'):
             widget['subject'].setText(
@@ -3147,7 +3154,7 @@ class MyForm(settingsmixin.SMainWindow):
             return
         currentInboxRow = tableWidget.currentRow()
         addressAtCurrentInboxRow = tableWidget.item(
-            currentInboxRow, 1).data(QtCore.Qt.UserRole)
+            currentInboxRow, 1).data(QtCore.Qt.ItemDataRole.UserRole)
         self.ui.tabWidget.setCurrentIndex(
             self.ui.tabWidget.indexOf(self.ui.send)
         )
@@ -3160,9 +3167,9 @@ class MyForm(settingsmixin.SMainWindow):
             return
         currentInboxRow = tableWidget.currentRow()
         addressAtCurrentInboxRow = tableWidget.item(
-            currentInboxRow, 1).data(QtCore.Qt.UserRole)
+            currentInboxRow, 1).data(QtCore.Qt.ItemDataRole.UserRole)
         recipientAddress = tableWidget.item(
-            currentInboxRow, 0).data(QtCore.Qt.UserRole)
+            currentInboxRow, 0).data(QtCore.Qt.ItemDataRole.UserRole)
         # Let's make sure that it isn't already in the address book
         queryreturn = sqlQuery('''select * from blacklist where address=?''',
                                addressAtCurrentInboxRow)
@@ -3214,8 +3221,8 @@ class MyForm(settingsmixin.SMainWindow):
             return
         currentRow = 0
         folder = self.getCurrentFolder()
-        shifted = QtGui.QApplication.queryKeyboardModifiers() \
-            & QtCore.Qt.ShiftModifier
+        shifted = QtWidgets.QApplication.queryKeyboardModifiers() \
+            & QtCore.Qt.KeyboardModifier.ShiftModifier
         tableWidget.setUpdatesEnabled(False)
         inventoryHashesToTrash = set()
         # ranges in reversed order
@@ -3274,7 +3281,7 @@ class MyForm(settingsmixin.SMainWindow):
         currentInboxRow = tableWidget.currentRow()
         try:
             subjectAtCurrentInboxRow = str(tableWidget.item(
-                currentInboxRow, 2).data(QtCore.Qt.UserRole))
+                currentInboxRow, 2).data(QtCore.Qt.ItemDataRole.UserRole))
         except:
             subjectAtCurrentInboxRow = ''
 
@@ -3287,7 +3294,8 @@ class MyForm(settingsmixin.SMainWindow):
                 message, = row
 
         defaultFilename = "".join(x for x in subjectAtCurrentInboxRow if x.isalnum()) + '.txt'
-        filename = QtGui.QFileDialog.getSaveFileName(
+        # Qt6 returns (path, selectedFilter), not a bare path.
+        filename, _ = QtWidgets.QFileDialog.getSaveFileName(
             self,
             _translate("MainWindow", "Save As..."),
             defaultFilename,
@@ -3308,7 +3316,7 @@ class MyForm(settingsmixin.SMainWindow):
         if not tableWidget:
             return
         folder = self.getCurrentFolder()
-        shifted = QtGui.QApplication.queryKeyboardModifiers() & QtCore.Qt.ShiftModifier
+        shifted = QtWidgets.QApplication.queryKeyboardModifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier
         while tableWidget.selectedIndexes() != []:
             currentRow = tableWidget.selectedIndexes()[0].row()
             ackdataToTrash = tableWidget.item(currentRow, 3).data()
@@ -3328,7 +3336,7 @@ class MyForm(settingsmixin.SMainWindow):
     def on_action_ForceSend(self):
         currentRow = self.ui.tableWidgetInbox.currentRow()
         addressAtCurrentRow = self.ui.tableWidgetInbox.item(
-            currentRow, 0).data(QtCore.Qt.UserRole)
+            currentRow, 0).data(QtCore.Qt.ItemDataRole.UserRole)
         toRipe = decodeAddress(addressAtCurrentRow)[3]
         sqlExecute(
             '''UPDATE sent SET status='forcepow' WHERE toripe=? AND status='toodifficult' and folder='sent' ''',
@@ -3343,8 +3351,8 @@ class MyForm(settingsmixin.SMainWindow):
     def on_action_SentClipboard(self):
         currentRow = self.ui.tableWidgetInbox.currentRow()
         addressAtCurrentRow = self.ui.tableWidgetInbox.item(
-            currentRow, 0).data(QtCore.Qt.UserRole)
-        clipboard = QtGui.QApplication.clipboard()
+            currentRow, 0).data(QtCore.Qt.ItemDataRole.UserRole)
+        clipboard = QtWidgets.QApplication.clipboard()
         clipboard.setText(str(addressAtCurrentRow))
 
     # Group of functions for the Address Book dialog box
@@ -3369,7 +3377,7 @@ class MyForm(settingsmixin.SMainWindow):
                 addresses_string = item.address
             else:
                 addresses_string += ', ' + item.address
-        clipboard = QtGui.QApplication.clipboard()
+        clipboard = QtWidgets.QApplication.clipboard()
         clipboard.setText(addresses_string)
 
     def on_action_AddressBookSend(self):
@@ -3379,8 +3387,7 @@ class MyForm(settingsmixin.SMainWindow):
             return self.updateStatusBar(_translate(
                 "MainWindow", "No addresses selected."))
 
-        addresses_string = str(
-            self.ui.lineEditTo.text().toUtf8(), 'utf-8')
+        addresses_string = self.ui.lineEditTo.text()
         for item in selected_items:
             address_string = item.accountString()
             if not addresses_string:
@@ -3411,7 +3418,7 @@ class MyForm(settingsmixin.SMainWindow):
             )
 
     def on_context_menuAddressBook(self, point):
-        popMenuAddressBook = QtGui.QMenu(self)
+        popMenuAddressBook = QtWidgets.QMenu(self)
         popMenuAddressBook.addAction(self.actionAddressBookSend)
         popMenuAddressBook.addAction(self.actionAddressBookClipboard)
         popMenuAddressBook.addAction(self.actionAddressBookSubscribe)
@@ -3433,7 +3440,7 @@ class MyForm(settingsmixin.SMainWindow):
             popMenuAddressBook.addSeparator()
             for plugin in self.menu_plugins['address']:
                 popMenuAddressBook.addAction(plugin)
-        popMenuAddressBook.exec_(
+        popMenuAddressBook.exec(
             self.ui.tableWidgetAddressBook.mapToGlobal(point))
 
     # Group of functions for the Subscriptions dialog box
@@ -3441,7 +3448,7 @@ class MyForm(settingsmixin.SMainWindow):
         self.click_pushButtonAddSubscription()
 
     def on_action_SubscriptionsDelete(self):
-        if QtGui.QMessageBox.question(
+        if QtWidgets.QMessageBox.question(
                 self, "Delete subscription?",
                 _translate(
                     "MainWindow",
@@ -3452,8 +3459,8 @@ class MyForm(settingsmixin.SMainWindow):
                     " messages, but you can still view messages you"
                     " already received.\n\nAre you sure you want to"
                     " delete the subscription?"
-                ), QtGui.QMessageBox.Yes | QtGui.QMessageBox.No
-        ) != QtGui.QMessageBox.Yes:
+                ), QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No
+        ) != QtWidgets.QMessageBox.StandardButton.Yes:
             return
         address = self.getCurrentAccount()
         sqlExecute('''DELETE FROM subscriptions WHERE address=?''',
@@ -3465,7 +3472,7 @@ class MyForm(settingsmixin.SMainWindow):
 
     def on_action_SubscriptionsClipboard(self):
         address = self.getCurrentAccount()
-        clipboard = QtGui.QApplication.clipboard()
+        clipboard = QtWidgets.QApplication.clipboard()
         clipboard.setText(str(address))
 
     def on_action_SubscriptionsEnable(self):
@@ -3490,7 +3497,7 @@ class MyForm(settingsmixin.SMainWindow):
 
     def on_context_menuSubscriptions(self, point):
         currentItem = self.getCurrentItem()
-        popMenuSubscriptions = QtGui.QMenu(self)
+        popMenuSubscriptions = QtWidgets.QMenu(self)
         if isinstance(currentItem, Ui_AddressWidget):
             popMenuSubscriptions.addAction(self.actionsubscriptionsNew)
             popMenuSubscriptions.addAction(self.actionsubscriptionsDelete)
@@ -3514,7 +3521,7 @@ class MyForm(settingsmixin.SMainWindow):
             popMenuSubscriptions.addAction(self.actionMarkAllRead)
         if popMenuSubscriptions.isEmpty():
             return
-        popMenuSubscriptions.exec_(
+        popMenuSubscriptions.exec(
             self.ui.treeWidgetSubscriptions.mapToGlobal(point))
 
     def widgetConvert(self, widget):
@@ -3620,7 +3627,7 @@ class MyForm(settingsmixin.SMainWindow):
         if currentIndex >= 0 and currentIndex < len(messagelistList):
             return (
                 messagelistList[currentIndex] if retObj
-                else messagelistList[currentIndex].text().toUtf8().data())
+                else messagelistList[currentIndex].text())
 
     def getCurrentSearchOption(self, currentIndex=None):
         if currentIndex is None:
@@ -3657,7 +3664,7 @@ class MyForm(settingsmixin.SMainWindow):
         currentItem = self.getCurrentItem()
         if currentItem:
             brush = QtGui.QBrush()
-            brush.setStyle(QtCore.Qt.NoBrush)
+            brush.setStyle(QtCore.Qt.BrushStyle.NoBrush)
             brush.setColor(color)
             currentItem.setForeground(0, brush)
 
@@ -3676,7 +3683,7 @@ class MyForm(settingsmixin.SMainWindow):
         if account.type == AccountMixin.NORMAL:
             return  # maybe in the future
         elif account.type == AccountMixin.CHAN:
-            if QtGui.QMessageBox.question(
+            if QtWidgets.QMessageBox.question(
                     self, "Delete channel?",
                     _translate(
                         "MainWindow",
@@ -3687,8 +3694,8 @@ class MyForm(settingsmixin.SMainWindow):
                         " messages, but you can still view messages you"
                         " already received.\n\nAre you sure you want to"
                         " delete the channel?"
-                    ), QtGui.QMessageBox.Yes | QtGui.QMessageBox.No
-            ) == QtGui.QMessageBox.Yes:
+                    ), QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No
+            ) == QtWidgets.QMessageBox.StandardButton.Yes:
                 config.remove_section(str(account.address))
             else:
                 return
@@ -3729,7 +3736,7 @@ class MyForm(settingsmixin.SMainWindow):
 
     def on_action_Clipboard(self):
         address = self.getCurrentAccount()
-        clipboard = QtGui.QApplication.clipboard()
+        clipboard = QtWidgets.QApplication.clipboard()
         clipboard.setText(str(address))
 
     def on_action_ClipboardMessagelist(self):
@@ -3741,20 +3748,20 @@ class MyForm(settingsmixin.SMainWindow):
             currentColumn = 0 if currentFolder == "sent" else 1
 
         if currentFolder == "sent":
-            myAddress = tableWidget.item(currentRow, 1).data(QtCore.Qt.UserRole)
-            otherAddress = tableWidget.item(currentRow, 0).data(QtCore.Qt.UserRole)
+            myAddress = tableWidget.item(currentRow, 1).data(QtCore.Qt.ItemDataRole.UserRole)
+            otherAddress = tableWidget.item(currentRow, 0).data(QtCore.Qt.ItemDataRole.UserRole)
         else:
-            myAddress = tableWidget.item(currentRow, 0).data(QtCore.Qt.UserRole)
-            otherAddress = tableWidget.item(currentRow, 1).data(QtCore.Qt.UserRole)
+            myAddress = tableWidget.item(currentRow, 0).data(QtCore.Qt.ItemDataRole.UserRole)
+            otherAddress = tableWidget.item(currentRow, 1).data(QtCore.Qt.ItemDataRole.UserRole)
         account = accountClass(myAddress)
         if isinstance(account, GatewayAccount) and otherAddress == account.relayAddress and (
                 (currentColumn in [0, 2] and self.getCurrentFolder() == "sent")
                 or (currentColumn in [1, 2] and self.getCurrentFolder() != "sent")):
             text = str(tableWidget.item(currentRow, currentColumn).label)
         else:
-            text = tableWidget.item(currentRow, currentColumn).data(QtCore.Qt.UserRole)
+            text = tableWidget.item(currentRow, currentColumn).data(QtCore.Qt.ItemDataRole.UserRole)
 
-        clipboard = QtGui.QApplication.clipboard()
+        clipboard = QtWidgets.QApplication.clipboard()
         clipboard.setText(text)
 
     # set avatar functions
@@ -3778,7 +3785,8 @@ class MyForm(settingsmixin.SMainWindow):
     def setAvatar(self, addressAtCurrentRow):
         if not os.path.exists(state.appdata + 'avatars/'):
             os.makedirs(state.appdata + 'avatars/')
-        hash_ = hashlib.md5(addBMIfNotPresent(addressAtCurrentRow)).hexdigest()
+        hash_ = hashlib.md5(
+            addBMIfNotPresent(addressAtCurrentRow).encode('utf-8')).hexdigest()
         extensions = [
             'PNG', 'GIF', 'JPG', 'JPEG', 'SVG', 'BMP', 'MNG', 'PBM',
             'PGM', 'PPM', 'TIFF', 'XBM', 'XPM', 'TGA']
@@ -3812,7 +3820,8 @@ class MyForm(settingsmixin.SMainWindow):
                 current_files += [upper]
         filters[0:0] = ['Image files (' + ' '.join(all_images_filter) + ')']
         filters[1:1] = ['All files (*.*)']
-        sourcefile = QtGui.QFileDialog.getOpenFileName(
+        # Qt6 returns (path, selectedFilter), not a bare path.
+        sourcefile, _filter = QtWidgets.QFileDialog.getOpenFileName(
             self, _translate("MainWindow", "Set avatar..."),
             filter=';;'.join(filters)
         )
@@ -3825,11 +3834,11 @@ class MyForm(settingsmixin.SMainWindow):
             if exists | (len(current_files) > 0):
                 displayMsg = _translate(
                     "MainWindow", "Do you really want to remove this avatar?")
-                overwrite = QtGui.QMessageBox.question(
+                overwrite = QtWidgets.QMessageBox.question(
                     self, 'Message', displayMsg,
-                    QtGui.QMessageBox.Yes, QtGui.QMessageBox.No)
+                    QtWidgets.QMessageBox.StandardButton.Yes, QtWidgets.QMessageBox.StandardButton.No)
             else:
-                overwrite = QtGui.QMessageBox.No
+                overwrite = QtWidgets.QMessageBox.StandardButton.No
         else:
             # ask whether to overwrite old avatar
             if exists | (len(current_files) > 0):
@@ -3837,15 +3846,15 @@ class MyForm(settingsmixin.SMainWindow):
                     "MainWindow",
                     "You have already set an avatar for this address."
                     " Do you really want to overwrite it?")
-                overwrite = QtGui.QMessageBox.question(
+                overwrite = QtWidgets.QMessageBox.question(
                     self, 'Message', displayMsg,
-                    QtGui.QMessageBox.Yes, QtGui.QMessageBox.No)
+                    QtWidgets.QMessageBox.StandardButton.Yes, QtWidgets.QMessageBox.StandardButton.No)
             else:
-                overwrite = QtGui.QMessageBox.No
+                overwrite = QtWidgets.QMessageBox.StandardButton.No
 
         # copy the image file to the appdata folder
-        if (not exists) | (overwrite == QtGui.QMessageBox.Yes):
-            if overwrite == QtGui.QMessageBox.Yes:
+        if (not exists) | (overwrite == QtWidgets.QMessageBox.StandardButton.Yes):
+            if overwrite == QtWidgets.QMessageBox.StandardButton.Yes:
                 for _ in current_files:
                     QtCore.QFile.remove(_)
                 QtCore.QFile.remove(destination)
@@ -3877,10 +3886,11 @@ class MyForm(settingsmixin.SMainWindow):
             "MainWindow", "Sound files (%s)" %
             ' '.join(['*%s%s' % (os.extsep, ext) for ext in sound.extensions])
         ))]
-        sourcefile = str(QtGui.QFileDialog.getOpenFileName(
+        # Qt6 returns (path, selectedFilter), not a bare path.
+        sourcefile, _ = QtWidgets.QFileDialog.getOpenFileName(
             self, _translate("MainWindow", "Set notification sound..."),
             filter=';;'.join(filters)
-        ))
+        )
 
         if not sourcefile:
             return
@@ -3895,15 +3905,15 @@ class MyForm(settingsmixin.SMainWindow):
         pattern = destfile.lower()
         for item in os.listdir(destdir):
             if item.lower() == pattern:
-                overwrite = QtGui.QMessageBox.question(
+                overwrite = QtWidgets.QMessageBox.question(
                     self, _translate("MainWindow", "Message"),
                     _translate(
                         "MainWindow",
                         "You have already set a notification sound"
                         " for this address book entry."
                         " Do you really want to overwrite it?"),
-                    QtGui.QMessageBox.Yes, QtGui.QMessageBox.No
-                ) == QtGui.QMessageBox.Yes
+                    QtWidgets.QMessageBox.StandardButton.Yes, QtWidgets.QMessageBox.StandardButton.No
+                ) == QtWidgets.QMessageBox.StandardButton.Yes
                 if overwrite:
                     QtCore.QFile.remove(os.path.join(destdir, item))
                 break
@@ -3914,7 +3924,7 @@ class MyForm(settingsmixin.SMainWindow):
 
     def on_context_menuYourIdentities(self, point):
         currentItem = self.getCurrentItem()
-        popMenuYourIdentities = QtGui.QMenu(self)
+        popMenuYourIdentities = QtWidgets.QMenu(self)
         if isinstance(currentItem, Ui_AddressWidget):
             popMenuYourIdentities.addAction(self.actionNewYourIdentities)
             popMenuYourIdentities.addSeparator()
@@ -3938,13 +3948,13 @@ class MyForm(settingsmixin.SMainWindow):
             popMenuYourIdentities.addAction(self.actionMarkAllRead)
         if popMenuYourIdentities.isEmpty():
             return
-        popMenuYourIdentities.exec_(
+        popMenuYourIdentities.exec(
             self.ui.treeWidgetYourIdentities.mapToGlobal(point))
 
     # TODO make one popMenu
     def on_context_menuChan(self, point):
         currentItem = self.getCurrentItem()
-        popMenu = QtGui.QMenu(self)
+        popMenu = QtWidgets.QMenu(self)
         if isinstance(currentItem, Ui_AddressWidget):
             popMenu.addAction(self.actionNew)
             popMenu.addAction(self.actionDelete)
@@ -3967,7 +3977,7 @@ class MyForm(settingsmixin.SMainWindow):
             popMenu.addAction(self.actionMarkAllRead)
         if popMenu.isEmpty():
             return
-        popMenu.exec_(
+        popMenu.exec(
             self.ui.treeWidgetChans.mapToGlobal(point))
 
     def on_context_menuInbox(self, point):
@@ -3980,13 +3990,13 @@ class MyForm(settingsmixin.SMainWindow):
             self.on_context_menuSent(point)
             return
 
-        popMenuInbox = QtGui.QMenu(self)
+        popMenuInbox = QtWidgets.QMenu(self)
         popMenuInbox.addAction(self.actionForceHtml)
         popMenuInbox.addAction(self.actionMarkUnread)
         popMenuInbox.addSeparator()
         currentRow = tableWidget.currentRow()
         account = accountClass(
-            tableWidget.item(currentRow, 0).data(QtCore.Qt.UserRole))
+            tableWidget.item(currentRow, 0).data(QtCore.Qt.ItemDataRole.UserRole))
 
         if account.type == AccountMixin.CHAN:
             popMenuInbox.addAction(self.actionReplyChan)
@@ -4012,11 +4022,11 @@ class MyForm(settingsmixin.SMainWindow):
             popMenuInbox.addAction(self.actionUndeleteTrashedMessage)
         else:
             popMenuInbox.addAction(self.actionTrashInboxMessage)
-        popMenuInbox.exec_(tableWidget.mapToGlobal(point))
+        popMenuInbox.exec(tableWidget.mapToGlobal(point))
 
     def on_context_menuSent(self, point):
         currentRow = self.ui.tableWidgetInbox.currentRow()
-        popMenuSent = QtGui.QMenu(self)
+        popMenuSent = QtWidgets.QMenu(self)
         popMenuSent.addAction(self.actionSentClipboard)
         self._contact_selected = self.ui.tableWidgetInbox.item(currentRow, 0)
         # preloaded gui.menu plugins with prefix 'address'
@@ -4036,11 +4046,10 @@ class MyForm(settingsmixin.SMainWindow):
             if status == 'toodifficult':
                 popMenuSent.addAction(self.actionForceSend)
 
-        popMenuSent.exec_(self.ui.tableWidgetInbox.mapToGlobal(point))
+        popMenuSent.exec(self.ui.tableWidgetInbox.mapToGlobal(point))
 
     def inboxSearchLineEditUpdated(self, text):
         # dynamic search for too short text is slow
-        text = text.toUtf8()
         if 0 < len(text) < 3:
             return
         messagelist = self.getCurrentMessagelist()
@@ -4097,7 +4106,7 @@ class MyForm(settingsmixin.SMainWindow):
         if item.type == AccountMixin.ALL:
             return
 
-        newLabel = str(item.text(0), 'utf-8', 'ignore')
+        newLabel = item.text(0)
         oldLabel = item.defaultLabel()
 
         # unchanged, do not do anything either
@@ -4236,7 +4245,7 @@ app = None
 myapp = None
 
 
-class BitmessageQtApplication(QtGui.QApplication):
+class BitmessageQtApplication(QtWidgets.QApplication):
     """
     Listener to allow our Qt form to get focus when another instance of the
     application is open.
@@ -4280,7 +4289,8 @@ class BitmessageQtApplication(QtGui.QApplication):
 
         # Cleanup past crashed servers
         if not self.is_running:
-            if socket.error() == QLocalSocket.ConnectionRefusedError:
+            if socket.error() == \
+                    QLocalSocket.LocalSocketError.ConnectionRefusedError:
                 socket.disconnectFromServer()
                 QLocalServer.removeServer(self.UUID)
 
@@ -4331,4 +4341,4 @@ def run():
         QtCore.QTimer.singleShot(
             30000, lambda: myapp.setStatusIcon(state.statusIconColor))
 
-    _app.exec_()
+    _app.exec()
