@@ -2,6 +2,7 @@
 
 import inspect
 import re
+from html import escape
 from html.parser import HTMLParser
 from urllib.parse import quote_plus, urlparse
 
@@ -103,7 +104,13 @@ class SafeHTMLParser(HTMLParser):
                         val = ""
                 self.sanitised += " " + quote_plus(attr)
                 if val is not None:
-                    self.sanitised += "=\"" + val + "\""
+                    # Escape on emit. HTMLParser resolves the entities in an
+                    # attribute value before handing it over, so an unescaped
+                    # value can close its own quote and inject a sibling tag
+                    # that never passes the src rules above -- e.g.
+                    #   <b class="&quot;&gt;&lt;img src=&quot;http://x&quot;&gt;">
+                    # used to sanitise to a live external <img>.
+                    self.sanitised += "=\"" + escape(val, quote=True) + "\""
         if inspect.stack()[1][3] == "handle_startendtag":
             self.sanitised += "/"
         self.sanitised += ">"

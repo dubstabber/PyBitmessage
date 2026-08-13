@@ -1,0 +1,169 @@
+"""
+Sanitisation guarantees of ``bitmessageqt.safehtmlparser.SafeHTMLParser``.
+
+This class is the only thing standing between an untrusted message body and
+the rich-text engine that renders it, so its output is security-relevant
+rather than cosmetic. The tests here pin two properties:
+
+* **Character references stay escaped.** Python 3's ``HTMLParser`` defaults to
+  ``convert_charrefs=True``, which resolves references and delivers the result
+  to ``handle_data()`` -- which appends it verbatim -- so ``&lt;img src=x&gt;``
+  would be reconstructed as live markup. The parser forces the flag off.
+* **Attribute values are escaped on emit.** ``HTMLParser`` hands back attribute
+  values with entities already resolved, so a value that contains a quote can
+  close its own attribute and inject a sibling tag that never passes the
+  ``src`` checks.
+
+The module imports nothing but the standard library -- no Qt, no siblings --
+so it is loaded straight from its path. That deliberately avoids executing
+``bitmessageqt/__init__.py`` (a Qt import), keeping these tests runnable in
+the headless suite.
+"""
+import importlib.util
+import os
+
+import pytest
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))))
+MODULE_PATH = os.path.join(
+    REPO_ROOT, "src", "bitmessageqt", "safehtmlparser.py")
+
+
+def _load():
+    """Load safehtmlparser.py without importing the bitmessageqt package"""
+    spec = importlib.util.spec_from_file_location(
+        "safehtmlparser_under_test", MODULE_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+SafeHTMLParser = _load().SafeHTMLParser
+
+
+def sanitise(document, allow_picture=False):
+    """Run one document through a fresh parser, return the sanitised HTML"""
+    parser = SafeHTMLParser()
+    parser.reset()
+    parser.reset_safe()
+    parser.allow_picture = allow_picture
+    parser.feed(document)
+    parser.close()
+    return parser.sanitised
+
+
+class TestCharacterReferences:
+    """Escaped markup must not come back to life (convert_charrefs=False)"""
+
+    def test_parser_does_not_convert_charrefs(self):
+        """The flag the sanitisation depends on is off"""
+        assert SafeHTMLParser().convert_charrefs is False
+
+    def test_escaped_tag_stays_escaped(self):
+        """&lt;script&gt; must not become <script>"""
+        out = sanitise("&lt;script&gt;alert(1)&lt;/script&gt;")
+        assert "<script" not in out
+        assert "&lt;" in out
+
+    def test_escaped_image_is_not_reconstructed(self):
+        """The remote-content case: an escaped <img> must stay inert"""
+        out = sanitise("&lt;img src=&quot;http://evil.example/x.png&quot;&gt;")
+        assert "<img" not in out
+        assert "http://evil.example/x.png" in out  # as text, not as a src
+
+    def test_numeric_charref_stays_escaped(self):
+        """Numeric references are re-emitted, not resolved"""
+        out = sanitise("&#60;img src=x&#62;")
+        assert "<img" not in out
+        assert "&#60;" in out
+
+    def test_escaped_markup_does_not_set_has_html(self):
+        """Escaped tags are text, so they must not trigger the HTML toggle"""
+        parser = SafeHTMLParser()
+        assert parser.is_html("&lt;b&gt;not bold&lt;/b&gt;") is False
+
+
+class TestAttributeValueEscaping:
+    """A value must not be able to close its own quote (pre-existing bypass)"""
+
+    # HTMLParser resolves the entities in an attribute value, so this arrives
+    # at add_if_acceptable() as:  "><img src="http://evil.example/beacon.png">
+    BREAKOUT = (
+        '<b class="&quot;&gt;&lt;img'
+        ' src=&quot;http://evil.example/beacon.png&quot;&gt;">hi</b>'
+    )
+
+    def test_quote_breakout_cannot_inject_a_tag(self):
+        """The injected <img> must not survive as markup"""
+        out = sanitise(self.BREAKOUT, allow_picture=False)
+        assert "<img" not in out
+        assert 'src="http://evil.example/beacon.png"' not in out
+
+    def test_quote_breakout_value_stays_inside_its_attribute(self):
+        """...and its text is escaped back into the value it came from"""
+        out = sanitise(self.BREAKOUT, allow_picture=False)
+        assert out.count('"') == 2  # exactly the quotes around class=
+        assert "&lt;img" in out
+
+    def test_quote_breakout_cannot_bypass_allow_picture(self):
+        """The bypass mattered because it skipped the src checks entirely"""
+        out = sanitise(self.BREAKOUT, allow_picture=True)
+        assert "<img" not in out
+
+    @pytest.mark.parametrize("raw,escaped", [
+        ("&amp;", "&amp;"),
+        ("&lt;", "&lt;"),
+        ("&gt;", "&gt;"),
+        ("&quot;", "&quot;"),
+    ])
+    def test_special_characters_are_escaped(self, raw, escaped):
+        """&, <, > and " in a value are all escaped on emit"""
+        out = sanitise('<b class="x%sy">t</b>' % raw)
+        assert 'class="x%sy"' % escaped in out
+
+    def test_url_query_ampersand_stays_valid_html(self):
+        """A bare & in a URL is re-escaped, which renders identically"""
+        out = sanitise('<a href="http://example.com/?a=1&amp;b=2">x</a>')
+        assert 'href="http://example.com/?a=1&amp;b=2"' in out
+
+
+class TestOrdinaryMarkupIsUnaffected:
+    """Blast radius: normal messages must render exactly as before"""
+
+    @pytest.mark.parametrize("document", [
+        '<a href="http://example.com/page">click</a>',
+        '<b>bold</b> and <i>italic</i>',
+        '<div class="quote"><p>hello</p></div>',
+        '<font color="#ff0000">red</font>',
+        '<table><tr><td>cell</td></tr></table>',
+        '<br/>',
+    ])
+    def test_plain_documents_round_trip_unchanged(self, document):
+        """Values without special characters pass through untouched"""
+        assert sanitise(document) == document
+
+    def test_data_uri_image_survives(self):
+        """base64 data: URIs contain no escapable characters"""
+        document = (
+            '<img src="data:image/gif;base64,'
+            'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">')
+        assert sanitise(document, allow_picture=True) == document
+
+    def test_unacceptable_element_still_dropped(self):
+        """The allowlist is untouched by the escaping change"""
+        out = sanitise('<iframe src="http://evil.example/">text</iframe>')
+        assert "iframe" not in out
+        assert "text" in out
+
+    def test_remote_image_src_still_stripped(self):
+        """The existing src rules still apply"""
+        out = sanitise('<img src="http://evil.example/x.png">')
+        assert out == '<img src="">'
+
+    def test_external_src_still_stripped_on_non_images(self):
+        """Non-img elements only keep a src with an allowed scheme"""
+        assert sanitise('<video src="http://evil.example/x.mp4">') \
+            == '<video src="">'
+        assert sanitise('<video src="data:video/mp4,AAAA">') \
+            == '<video src="data:video/mp4,AAAA">'
