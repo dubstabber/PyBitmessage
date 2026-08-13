@@ -360,6 +360,47 @@ real time — Tor bootstrap alone is 30–60 s per node.
 
 ## Traps worth knowing before you debug something for an hour
 
+- **`ssl.SSLContext.wrap_socket()` detaches the socket you hand it.** On Python 3
+  the original object's `fileno()` becomes `-1`, so any later raw `send`/`recv`
+  on it raises `EBADF` — and `EBADF` is in `asyncore_pollchoose._DISCONNECTED`,
+  so the vendored fork swallows it as an ordinary hangup and closes the
+  connection with `close_reason` still `None`. Python 2's module-level wrapper
+  left the original socket usable, so *any* code that wraps a socket and then
+  keeps writing through the pre-wrap object is a silent Py2→Py3 regression. This
+  is what killed every outbound `NODE_SSL` connection: `state_tls_init` wrapped
+  while the cleartext verack was still in `write_buf`. Symptom to recognise:
+  `closing, None` in the log a fraction of a second after a *successful* version
+  exchange, and `knownnodes.dat` slowly rotting to nothing as every rating decays.
+- **A `closing, <reason>` of `None` means asyncore closed it, not us** — nobody
+  set a reason, so it came from `recv`/`send` hitting `_DISCONNECTED`. `False`
+  is different again: that is a `Bootstrapper`'s initial value, so bootstrap
+  connections legitimately log `closing, False`.
+- **Qt 6 made `QCoreApplication.quit()` refusable.** It no longer exits the
+  event loop; it posts a close event to every top-level window, and any window
+  that ignores it cancels the shutdown. `MyForm.closeEvent` always calls
+  `event.ignore()` (closing the main window can mean "hide to tray"), so
+  `app.quit()` cancelled its own shutdown: the core tore down completely and the
+  process then sat in the event loop forever. Use `app.exit(0)` for the Qt4/Qt5
+  behaviour. Qt's own porting notes say exactly this.
+- **A signal handler runs on the main thread at an arbitrary bytecode boundary,
+  possibly inside a `logging` call holding the handler lock.** Anything the
+  handler does that *waits for another thread which logs* deadlocks, and because
+  logging locks are `RLock`s the handler's own log calls succeed, so the log
+  looks healthy right up to the hang. `signal_handler` ran `doCleanShutdown()`
+  inline, which waits for `objectProcessor` — and `objectProcessor` logs
+  immediately before setting `state.shutdown = 2`. Dispatch shutdown to its own
+  thread. Symptom: SIGTERM prints "Flushing inventory in memory out to disk" and
+  never returns; only `SIGKILL` works.
+- **The asyncore poller only re-reads a connection's `readable()`/`writable()`
+  when it wakes**, and `connectionpool.loop()` gives it a 2 s timeout. A
+  `ReceiveQueue` thread that changes connection state (drains `read_buf`, queues
+  a write) cannot wake it, so each protocol step can cost a full 2 s and a whole
+  handshake ~6–8 s. This is upstream behaviour, not a port regression — do not
+  read it as a bug — but it is why a peer that gives up after a few seconds
+  looks like "the network is broken".
+- **`write_buf_empty()` is called in `tls.py` and defined nowhere** — in upstream
+  too. The call sits inside a `try/except AttributeError`, so the guard it was
+  meant to implement has never run in either Python. Pre-existing; left alone.
 - **`-t` writes to your real profile.** It honours `BITMESSAGE_HOME` and has no
   sandbox of its own, so the documented smoke-test command runs a destructive test
   suite against whatever profile is live. Always set `BITMESSAGE_HOME` to a
