@@ -131,6 +131,23 @@ def test_translate_gui_mode_arg_does_not_reinterpret_substituted_text(
 
 
 @pytest.mark.skipif(not HAVE_PYQT, reason="needs the 'qt' extra")
+def test_translate_gui_mode_arg_does_not_reconsume_across_a_literal_percent(
+        monkeypatch):
+    """A marker abutting substituted text must not re-eat that text.
+
+    ``"%%1".arg("5")`` gives ``"%5"``, where the ``5`` is substituted text
+    and the ``%`` is a literal from the template. A protected-span check
+    that only tested the match's *start* saw an unprotected ``%`` at index
+    0, treated ``%5`` as a live marker, and let the next ``.arg()`` eat
+    the digit it had just written.
+    """
+    monkeypatch.setattr(state, "enableGUI", True)
+    result = tr._translate("MainWindow", "%%1").arg("5")
+    assert result == "%5"
+    assert result.arg("Z") == "%5"
+
+
+@pytest.mark.skipif(not HAVE_PYQT, reason="needs the 'qt' extra")
 def test_translate_gui_mode_arg_survives_backslashes(monkeypatch):
     """re.sub replacement escapes would corrupt a Windows path."""
     monkeypatch.setattr(state, "enableGUI", True)

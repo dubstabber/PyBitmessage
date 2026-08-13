@@ -240,7 +240,7 @@ class NetworkStatus(QtWidgets.QWidget, RetranslateMixin):
     def runEveryTwoSeconds(self):
         """Updates counters, runs every 2 seconds if the timer is running"""
         self.labelLookupsPerSecond.setText(_translate("networkstatus", "Inventory lookups per second: %1").arg(
-            str(state.Inventory.numberOfInventoryLookupsPerformed / 2)))
+            str(state.Inventory.numberOfInventoryLookupsPerformed // 2)))
         state.Inventory.numberOfInventoryLookupsPerformed = 0
         self.updateNumberOfBytes()
         self.updateNumberOfObjectsToBeSynced()

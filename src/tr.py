@@ -67,11 +67,17 @@ class TranslatedString(str):
         text = str(self)
         protected = getattr(self, 'protected', ())
 
-        def is_protected(index):
-            return any(start <= index < end for start, end in protected)
+        def is_protected(match):
+            # Overlap, not just start: "%%1".arg("5") yields "%5" whose digit
+            # is substituted text, and a marker beginning at the *literal*
+            # percent would otherwise re-consume it on the next .arg().
+            return any(
+                start < match.end() and match.start() < end
+                for start, end in protected
+            )
 
         markers = [
-            m for m in _PLACEHOLDER.finditer(text) if not is_protected(m.start())
+            m for m in _PLACEHOLDER.finditer(text) if not is_protected(m)
         ]
         if not markers:
             # Qt silently drops the value when nothing is left to fill.
