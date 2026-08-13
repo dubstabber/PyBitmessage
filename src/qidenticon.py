@@ -126,10 +126,16 @@ class IdenticonRendererBase(object):
         rotation = [0, 90, 180, 270]
 
         # Qt4's unscoped enums let ``QPen(color, Qt.NoPen)`` silently bind
-        # the *width* overload (Qt.NoPen == 0, Qt.SolidPattern == 1); Qt6
-        # rejects it. These are the pens the names always meant, and with
-        # the default penwidth=0 they render identically to the old code.
-        nopen = QtGui.QPen(QtCore.Qt.PenStyle.NoPen)
+        # the *width* overload (Qt.NoPen == 0, Qt.SolidPattern == 1), which
+        # Qt6 rejects. Despite the name, that pen was never invisible: a
+        # width-0 pen in Qt is *cosmetic*, drawing a 1px line, so every
+        # patch was outlined in its own fill colour and came out a pixel
+        # larger on each edge. Spelling it Qt.PenStyle.NoPen -- the obvious
+        # reading of the name -- changes 3-9% of the pixels of every
+        # identicon, so it is deliberately NOT done: an identicon is the
+        # visual fingerprint of an address, and users compare them by eye.
+        # Pinned by tests/regression/test_qidenticon_golden.py.
+        nopen = QtGui.QPen(QtGui.QBrush(foreColor), 0)
         foreBrush = QtGui.QBrush(foreColor, QtCore.Qt.BrushStyle.SolidPattern)
         if penwidth > 0:
             pen_color = QtGui.QColor(255, 255, 255)
