@@ -9,7 +9,7 @@
 > as background), and `phase-N-report.md` files are *history* — what each phase
 > actually did and what its review found. This file is the *future*.
 >
-> Last updated: 2026-08-13, during Phase 4.
+> Last updated: 2026-08-13, during Phase 4 (4.8 API-sweep backlog closed).
 
 ## Goals, in priority order
 
@@ -39,13 +39,13 @@
 - **Prefer deleting straddle code to porting it.**
 - **Headless first.**
 
-## Current state (Phase 4 core complete)
+## Current state (Phase 4 complete)
 
 Phases 0 (boot), 1 (crypto/PoW), 2 (wire/TLS/codec) and 3 (dependencies,
-packaging, uv) are complete and committed. Phase 4's core is done: 4.1, 4.2,
-4.3, 4.4, 4.5, 4.6 and 4.7 have all landed; only the 4.8 API-sweep backlog
-remains. Regression suite: **377 passed, 0 xfailed** (the last xfail retired
-with 4.4; plus 5 opt-in Tor tests and 2 slow daemon tests) on Python 3.14.6 /
+packaging, uv) are complete and committed. Phase 4 is done: 4.1, 4.2, 4.3, 4.4,
+4.5, 4.6 and 4.7 landed, and the 4.8 API-sweep backlog is now closed too.
+Regression suite: **393 passed, 0 xfailed** (the last xfail retired with 4.4;
+plus 5 opt-in Tor tests and 2 slow daemon tests) on Python 3.14.6 /
 OpenSSL 3.5.7. The in-process `-t` core suite runs again too (Phase 4.3).
 
 **The headline result: a full message round trip between two separate nodes
@@ -77,7 +77,7 @@ config-gated optional feature rather than porting it to `aiosmtpd`.
 
 ```bash
 uv sync --group dev                 # environment from uv.lock (+ --extra json)
-uv run pytest tests/                # regression suite (377 passed, 0 xfailed)
+uv run pytest tests/                # regression suite (393 passed, 0 xfailed)
 uv run pytest tests/ -m 'not slow'  # skip the tests that start a real daemon
 PYBITMESSAGE_TEST_TOR=1 uv run pytest tests/ -m tor   # needs tor + the tor extra
 uv run python checkdeps.py          # dependency + C++ toolchain check
@@ -96,8 +96,8 @@ podman build -t pybm . && podman run -d --name pybm pybm && podman stop pybm
 
 ## Phase 4 — API hardening, py2 removal, real-network proof
 
-Each item is commit-sized and independently verifiable. **4.1, 4.2, 4.3, 4.4,
-4.5, 4.6 and 4.7 are all done**; only the 4.8 backlog (below) remains.
+Each item is commit-sized and independently verifiable. **4.1 through 4.8 are
+all done** — the 4.8 API-sweep backlog (below) is now closed too.
 
 **4.1 API hardening.** ✅ *Done.* Landed with more than planned, because
 driving the API of a running daemon showed the encoding layer was broken
@@ -123,11 +123,11 @@ binds a non-loopback address; `keys.dat` written 0600 with the umask restored
 test asserts 0600 on a freshly created `keys.dat`.
 </details>
 
-**4.8 API sweep backlog.** *Mostly done.* A 15-agent sweep drove all 51 API
+**4.8 API sweep backlog.** ✅ *Done.* A 15-agent sweep drove all 51 API
 methods against live daemons (58 verified working, 10 defects confirmed). Fixed
-since, each verified against a running node: the `%`-in-a-label brick and the
-`;` truncation (both in the config parser), `enabled = 2`, the blacklist
-re-add crash, the address-book filter, `setBlackWhitelistKind` never
+in earlier 4.8 commits, each verified against a running node: the `%`-in-a-label
+brick and the `;` truncation (both in the config parser), `enabled = 2`, the
+blacklist re-add crash, the address-book filter, `setBlackWhitelistKind` never
 persisting, `sendMessage` not validating its recipient, bytes reprs on the read
 path, the `joinChan` hang that took the whole API down, msgids that would not
 round-trip (so `trashMessage` silently did nothing), `disseminatePubkey`
@@ -135,20 +135,39 @@ producing objects the network rejects, the wrong-arity handler, unreachable
 error 13 in `deleteAddress`/`leaveChan`, string numeric parameters, and `None`
 being unmarshallable under XML-RPC.
 
-Still open from that sweep, in rough order:
+The tail of the sweep closed last (pinned by `tests/regression/test_api_backlog.py`):
 
-* `disseminatePreEncryptedMsg` does no length or expiry sanity check: a
-  long-expired object completes "PoW" instantly, is reported with a fresh
-  inventory hash, and is then dropped.
-* `deleteSubscription` accepts a malformed address and reports success, unlike
-  every sibling.
-* Non-UTF-8 subjects and bodies are accepted on send and come back as the
-  "message is corrupt" placeholder; `addSubscription` rejects them with error
-  17 instead. Decide which contract is right and apply it consistently.
-* Cosmetic, but cross-variant: `add()` returns a str under legacy and a float
-  under xml (the legacy wrapper only passes int/str through untouched); inbox
-  `receivedTime` is a JSON string while sent `lastActionTime` is a number;
-  `statusBar` is a no-op on a daemon with no UI.
+* **`disseminatePreEncryptedMsg` had no length/parse/expiry sanity check.** A
+  short string was unpacked into a garbage stream number and announced to
+  peers (or, shorter, raised `struct.error` reported as an opaque *Unexpected
+  API Failure*); a long-expired object hit a trivially easy PoW target, was
+  announced with a fresh inventory hash, and was then dropped by every peer. It
+  now guards a length floor, a parseable object (catching `varintDecodeError`
+  too, so a malformed varint returns the method's own error 28 rather than the
+  generic 26), a stream number ≥ 1, and a non-past expiry.
+* **`deleteSubscription` accepted a malformed address and reported success.** It
+  now calls `_verifyAddress` like every sibling.
+* **Non-UTF-8 subjects/bodies were accepted on send** and delivered as the
+  recipient's *message is corrupt* placeholder (helper_msgcoding decodes with
+  `errors='replace'`). Contract decision: **reject on send with error 17**,
+  matching `addSubscription`'s label check, in both `sendMessage` and
+  `sendBroadcast`.
+* **Cross-variant cosmetics:** `add()` now returns a number under both variants
+  (the legacy wrapper passes `float` through, not just int/str); inbox
+  `receivedTime` is coerced to a number to match sent `lastActionTime` (the
+  inbox column has TEXT affinity, the sent one INTEGER, so identical
+  `int(time.time())` inserts came back as str vs int); `statusBar`'s docstring
+  now states it is a UI-only no-op on a headless daemon.
+
+The 4-lens adversarial review of this diff confirmed two test-quality defects,
+both fixed: the "unparseable object" test passed via the stream-number branch,
+not the parse guard it named (the guard was unreachable until
+`varintDecodeError` was added); and the expiry rejection's *rationale* was
+false — `disseminatePubkey` did **not** reject expired objects, it clamped the
+TTL to 300 and announced the dead object anyway. Rather than reword the comment,
+the same expiry guard was added to `disseminatePubkey`, so the two siblings now
+genuinely match; a happy-path test asserts a valid future object is still
+accepted.
 
 **4.2 Drop `six` and every PY2 branch.** ✅ *Done.* 39 files: a scripted
 whole-line import rewrite for the mechanical majority (`six.moves.queue` →
