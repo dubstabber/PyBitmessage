@@ -784,6 +784,29 @@ PY
   abort above. Drive them through Qt: `document().resource(...)`,
   `wizard.next()`, a real `QTimerEvent`, an actual `resize()`.
 
+### A zero result needs a denominator
+
+Four separate checks in this port reported clean while measuring nothing:
+
+| check | why it was green | what it missed |
+|---|---|---|
+| a `QMouseEvent` sent to a `QAbstractScrollArea` | `sendEvent` returns, event accepted | the handler never ran |
+| an AST sweep using `read_text(errors='replace')` + `except SyntaxError: continue` | no hits | `upnp.py`'s UTF-8 BOM made it skip a **daemon module that calls `.arg()`** — silently |
+| an identicon pixel diff | 0 differing pixels | the file changed mid-run; it compared the fix against itself |
+| a validation harness printing `'0.0'` | harness said OK | `0.0` vs `0` is a real Py2/Py3 divergence, read past by eye |
+
+The lead and a parcel agent wrote the *same* scanner hole independently, so treat
+it as structural rather than as anyone's slip. Therefore:
+
+- **Report files-read vs files-expected, and fail loudly on any gap.** A sweep
+  that reports only hits cannot distinguish "clean" from "never looked".
+- **Never swallow a parse/decode error** in a scanner. Read with `utf-8-sig`.
+- **Pin the revision** (`git rev-parse HEAD`) before a review or a differential
+  measurement; a moving tree turns a real difference into a zero.
+- **Assert observable state**, never the absence of an exception.
+- **Mutation-test the guard**: revert the fix and confirm the test goes red. A
+  green test proves the code passes the test, not that the test would notice.
+
 ### Lint note
 
 `setup.cfg` currently lists `bitmessageqt` in flake8's `exclude`, so
