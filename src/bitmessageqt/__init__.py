@@ -2931,7 +2931,14 @@ class MyForm(settingsmixin.SMainWindow):
         # FIXME: rewrite loops with timer instead
         if self.wait:
             self.destroy()
-        app.quit()
+        # exit(), not quit(): Qt 6 turned quit() into a *request* that
+        # posts a close event to every top-level window, and any window
+        # ignoring it cancels the shutdown. closeEvent() below always
+        # ignores (closing the main window can just mean "hide to tray"),
+        # so quit() cancelled itself -- doCleanShutdown() had already
+        # stopped the core, and the process then sat in the event loop
+        # forever with nothing left to serve.
+        app.exit(0)
 
     def closeEvent(self, event):
         """window close event"""
