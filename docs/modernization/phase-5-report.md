@@ -1,0 +1,158 @@
+# Phase 5 — the PyQt4 → PyQt6 GUI port
+
+> What this phase actually did, what it found, and what it got wrong.
+> Companion: [gui-port-contracts.md](gui-port-contracts.md) is the authoritative
+> idiom/API contract everything was built to; [gui-port-plan.md](gui-port-plan.md)
+> is the pre-work plan (corrected in three places by this phase — see below).
+>
+> 16 commits, 72 files, +5030/−3574, run as a 5-agent team via
+> `/build-with-agent-team`. Completed 2026-08-13.
+
+## Result
+
+The desktop app runs again on **PyQt6 6.11 / Qt 6.11 / Python 3.14**.
+
+| check | result |
+|---|---|
+| `grep -rn 'PyQt4\|PyQt5' src/` | clean (only test prose explaining the old API) |
+| Python-2 constructs in `src/bitmessageqt/` | clean |
+| all 23 submodules import via the real package `__init__` | 23/23 |
+| daemon suite `uv run pytest tests/` | **476 passed, 5 skipped** |
+| GUI suite `pytest src/bitmessageqt/tests/` | **79 passed** |
+| `flake8 src` / `pycodestyle src` / `bandit` | clean — **now gating `bitmessageqt` and `plugins`** |
+| daemon `-f` + SIGTERM | clean shutdown |
+| GUI offscreen boot | 6 tabs, `BMStatusBar`, non-null window icon, signal round-trip |
+
+The offscreen boot confirms two things that were genuinely at risk: the promoted
+widgets really are `STreeWidget`/`STableWidget`/`MessageView` rather than stock
+ones, and the non-null window icon proves the `newPrefix:` search path that
+replaced the deleted `.qrc` resolves in the live window.
+
+## It was three ports, not two
+
+The plan called it a dual port (Qt idioms + Python 2→3). It was three. About
+**30 intra-package imports were Python-2 implicit-relative** (`import widgets`,
+`from utils import avatarize`) — a hard `ModuleNotFoundError` under Python 3,
+entirely independent of Qt. A file could be perfect PyQt6 and still not import.
+
+## Three corrections to the plan, found by measuring
+
+1. **`bitmessageui.py` must not be regenerated.** The plan said to run `pyuic6`
+   on it. It claims to be pyuic4 output but has been hand-evolved far past
+   `bitmessageui.ui`, which declares plain `QTreeWidget`/`QTextEdit` and **no
+   `<customwidget>` entries at all**. Regenerating would have silently replaced
+   every promoted widget with a stock one.
+2. **`_translate(...).arg(...)` is called from daemon threads**
+   (`class_singleWorker`, `class_addressGenerator`, `namecoin`, `upnp`). PyQt6's
+   `translate` returns a plain `str`, which has no `.arg()`. `tr._translate` now
+   returns a `str` subclass implementing Qt's `QString::arg` semantics.
+3. **`QSound` is gone in Qt6** (removed, not moved), `QStringListModel` moved to
+   `QtCore`, and `QFileDialog.getOpenFileName` now returns a tuple.
+
+## Defects found
+
+### Fixed in this phase
+
+| defect | consequence |
+|---|---|
+| `__init__.py:802` connected `SIGNAL("rerender**Messge**listToLabels()")` | a typo. `api.py:806,818,1136` really do queue `rerenderMessagelistToLabels`, so **every address-book label change made through the API silently failed to re-render the GUI's message lists**. New-style signals make the typo an `AttributeError` at wiring time instead of a no-op. |
+| `QMessageBox.question(parent, title, text, Yes, No)` | Qt4's two-button overload became `(buttons, defaultButton)`, so the literal port renders a **Yes-only dialog with no escape button** — every confirmation, including destructive ones, became an acknowledgement. |
+| `networkstatus.py` rendered the peer user agent with `"%s" % c.userAgent` | `bmproto` keeps it as raw wire **bytes**, so the peers table showed `b'/PyBitmessage:0.6.3.2/'`. Same class as the reprs Phase 4.8 swept, different source — grepping for `str(QByteArray)` would never have found it. |
+| `QValidator.validate()` returning the Qt4 2-tuple | **aborts the interpreter** (exit 134), and only when Qt calls it — i.e. the first keystroke. Passes every import and construction check first. |
+| PyQt6 sip classes cooperate with the MRO | `QDialog.__init__` now chains into a mixin's `__init__` where PyQt4 never did, breaking `AddAddressDialog`/`NewSubscriptionDialog` in their constructors. |
+| `setSliderPosition(float)` at `__init__.py:831` | a hard `TypeError` where sip used to truncate — **the main window could not be constructed at all**. Fixed with `int()`, not `round()`: `helper_sent.py:39` feeds that config value to the wire as `expiresTime`, and `round()` would push the maximum past the 28-day clamp. |
+| `QFont.setWeight(75)` | a **silent** Qt4→Qt6 rescale (0–99 → 1–1000). PyQt6 accepts the bare int, renders near-Thin, *and* clears a preceding `setBold(True)`. |
+| `hashlib.md5(str)` in `utils.py`; `QPen(color, Qt.NoPen)` in `qidenticon.py` | a Py3 `TypeError` on every identicon; and a pen call that was silently binding the *width* overload. |
+| `networkstatus.py:243` `/ 2` | printed `Inventory lookups per second: 3.5`. |
+| `tr.TranslatedString._arg` protected by match *start* only | `"%%1".arg("5")` → `"%5"`, then the next `.arg()` re-ate the digit it had just written. |
+
+### Fixed separately, each in its own commit (droppable)
+
+- **`8595540`** — a **pre-existing sanitiser bypass**: `add_if_acceptable` emitted
+  attribute values unescaped after `HTMLParser` had already resolved entities, so
+  a crafted `class` value could close its own quote and inject an `<img>` that
+  never passed the `allow_picture` check. Contained only because
+  `MessageView.loadResource()` is a `pass` stub — which was separately verified
+  to still refuse remote content under Qt6.
+- **`6deb4d4`** — `inspect.stack()` twice per sanitised tag: **3.018s → 0.050s**
+  on an 8000-tag message, on the GUI thread. Characterization-first.
+- **`55a14e9`** — identicon rendering parity (see below).
+
+### Reported, not fixed — daemon-side or out of scope
+
+`shared.py:140`, four latent slot exceptions in `__init__.py`, `migrationwizard.py`
+being dead, `__init__.py:2871`'s progress indicator, and the tracked private keys
+in `src/bitmessagekivy/tests/sampleData/keys.dat`. All are in PLAN.md's backlog
+with reproductions.
+
+## What the lead got wrong
+
+Recorded because the corrections were the most useful output of the phase.
+
+1. **The identicon parity claim was false.** The foundation commit changed the
+   patch-outline pen and asserted, in a code comment *and* a commit message, that
+   it "renders identically". It does not — 3–9% of pixels differ on every avatar.
+   A width-0 pen in Qt is *cosmetic*, not invisible: it draws a 1px line, so
+   every patch was outlined in its own fill colour. The variable is named
+   `nopen`, which is exactly why the wrong reading looked obviously right. Caught
+   by an agent asked to check the lead's work, and independently by a second.
+2. **Both lead-authored test files were nearly worthless.** A mutation audit
+   found 8 of 9 mutants surviving `test_qidenticon_golden.py` — a file named
+   "golden vectors" that contained no golden vector, because its docstring had
+   argued a pixel hash would pin the local Qt build. And `test_tr.py` could not
+   distinguish "we consulted Qt" from "we returned the English source": the app
+   could have shipped **permanently untranslated in all 17 locales** behind a
+   green gate. Both rebuilt and mutation-verified.
+3. **`git add -A` while five agents were mid-edit** swept unvalidated parcel work
+   into a commit titled for something else. Amended to say so; explicit paths
+   thereafter.
+4. **A `pgrep -x PyBitmessage` shutdown check** read other agents' daemons as its
+   own failure to shut down.
+
+## The methodology findings — the durable part
+
+Five checks in this phase were **green while measuring nothing**. They are
+written up in [gui-port-contracts.md](gui-port-contracts.md) because the pattern
+recurs and is invisible by construction:
+
+| check | why it was green | what it missed |
+|---|---|---|
+| `QMouseEvent` sent to a `QAbstractScrollArea` | `sendEvent` returned, event accepted | Qt routes input to `viewport()`; the handler never ran |
+| AST sweep with `errors='replace'` + `except SyntaxError: continue` | no hits | `upnp.py`'s BOM silently skipped **a daemon module calling `.arg()`** — and that sweep was the evidence for the claim |
+| identicon pixel diff | 0 differences | the file changed mid-run; it compared the fix against itself |
+| harness printing `'0.0'` | harness said OK | `0.0` vs `0` *was* the defect, read past by eye |
+| `swap_cross` mutant | 0.0% pixel change | measured in one-colour mode only, where the branch is unreachable; it changes ~11% in two-colour mode |
+
+Two of those holes — the AST sweep and the "clean" scanner — were written by the
+lead and an agent **independently**, which makes the failure structural rather
+than anyone's slip. Hence the rule: **a zero result is only meaningful alongside
+a denominator.** Report files-read against files-expected and fail loudly on the
+gap; never swallow a parse or decode error; pin the revision before a
+differential measurement; assert observable state, not the absence of an
+exception; and mutation-test the guard.
+
+And the one that cost an hour: **Python's `.pyc` here is timestamp-based with
+1-second mtime resolution**, so a mutate → test → restore cycle that restores a
+same-size file within one second keeps executing **stale bytecode**. That is why
+`import qidenticon` and `exec()` of identical source disagreed by 64% of pixels,
+why two sets of reference images were generated from a pre-fix module, and why a
+"0 pixels differ" check appeared to confirm a fix while measuring the old code.
+**Mutation results obtained without clearing `__pycache__` are unreliable in both
+directions.**
+
+## Decisions worth not re-litigating
+
+- **The `.qrc` resource system is gone.** PyQt6 ships no `pyrcc` and no `rcc`
+  binary is available here, so `bitmessage_icons.qrc` and its 1681-line generated
+  module were deleted in favour of a `QDir` search path: `newPrefix:images/x.png`,
+  which `QFile`, `QPixmap` and `QIcon` all resolve.
+- **`.ui` files stay dynamically loaded** via `uic.loadUi`; only
+  `bitmessageui.py` is compiled, and it is hand-maintained (see above).
+- **`bitmessageui.ui` is kept but is stale** — it diverged from the `.py` long
+  ago. It is loaded by nothing.
+- **The py2 macOS build recipe moved** to `packages/unmaintained/osxpackage/`
+  rather than being deleted or ported, matching the convention already used for
+  `arch.sh`/`rpm.sh`/`slack.sh`.
+- **`-t` is no longer Qt-free** — `src/tests/core.py:420` was dead while PyQt4
+  was uninstallable, and the `qt` extra switched it on. Only `-f` demonstrates a
+  Qt-free daemon.

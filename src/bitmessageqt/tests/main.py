@@ -1,6 +1,7 @@
 """Common definitions for bitmessageqt tests"""
 # pylint: disable=import-error
 import sys
+import threading
 import unittest
 import queue
 
@@ -43,6 +44,24 @@ def get_test_app():
         # another test already created a bare QApplication.
         app.get_windowstyle = TestApp.get_windowstyle
     return app
+
+
+def require_daemon_thread(name):
+    """Skip the calling test unless daemon thread *name* is running.
+
+    The live-backend tests do not merely fail without their daemon
+    threads -- they *hang*. ``support.createAddressIfNeeded`` loops on
+    ``while state.shutdown == 0 and not checkHasNormalAddress()``,
+    waiting for an addressGenerator that will never answer. Under
+    ``bitmessagemain.py -t`` the thread is there and nothing is skipped;
+    anywhere else this turns an unbounded wait into a clear skip.
+    """
+    for thread in threading.enumerate():
+        if thread.name == name:
+            return
+    raise unittest.SkipTest(
+        'the %s thread is not running: this test needs a live backend'
+        ' (run it via bitmessagemain.py -t)' % name)
 
 
 class TestBase(unittest.TestCase):

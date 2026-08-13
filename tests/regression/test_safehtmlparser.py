@@ -3,7 +3,7 @@ Sanitisation guarantees of ``bitmessageqt.safehtmlparser.SafeHTMLParser``.
 
 This class is the only thing standing between an untrusted message body and
 the rich-text engine that renders it, so its output is security-relevant
-rather than cosmetic. The tests here pin two properties:
+rather than cosmetic. The tests here pin four properties:
 
 * **Character references stay escaped.** Python 3's ``HTMLParser`` defaults to
   ``convert_charrefs=True``, which resolves references and delivers the result
@@ -13,6 +13,13 @@ rather than cosmetic. The tests here pin two properties:
   values with entities already resolved, so a value that contains a quote can
   close its own attribute and inject a sibling tag that never passes the
   ``src`` checks.
+* **Attribute *names* are percent-encoded.** ``quote_plus`` on the name is the
+  other half of that same breakout surface, and it is load-bearing: without it
+  a name containing a quote would close the attribute it sits in.
+* **An undecodable body renders instead of raising.** Message bodies are
+  network-controlled, and this decode sits in the render path, where an
+  exception is either swallowed (blank cell) or aborts the interpreter,
+  depending on whether a ``sys.excepthook`` happens to be installed.
 
 The module imports nothing but the standard library -- no Qt, no siblings --
 so it is loaded straight from its path. That deliberately avoids executing
@@ -167,3 +174,112 @@ class TestOrdinaryMarkupIsUnaffected:
             == '<video src="">'
         assert sanitise('<video src="data:video/mp4,AAAA">') \
             == '<video src="data:video/mp4,AAAA">'
+
+
+class TestUndecodableBody:
+    """
+    A message body arrives from the network, so its bytes are attacker-
+    chosen. ``feed()`` decodes with ``errors='replace'``; ``strict`` would
+    raise ``UnicodeDecodeError`` from inside ``MessageView.setContent`` --
+    i.e. on the render path, where Contract 1.10 says an exception either
+    aborts the interpreter or is swallowed into a blank message.
+    """
+
+    # 0xe9 is latin-1 'e-acute': a lone continuation byte, invalid UTF-8.
+    LATIN1 = b'caf\xe9'
+
+    def test_invalid_utf8_does_not_raise(self):
+        """The guard itself: rendering must survive a bad byte"""
+        assert sanitise(self.LATIN1) == 'caf�'
+
+    def test_invalid_byte_becomes_the_replacement_character(self):
+        """
+        U+FFFD, not a silent drop -- 'ignore' would also stop the raise but
+        would delete the byte, so this is what distinguishes the two.
+        """
+        parser = SafeHTMLParser()
+        parser.reset()
+        parser.reset_safe()
+        parser.feed(self.LATIN1)
+        parser.close()
+        assert parser.raw == 'caf�'
+
+    @pytest.mark.parametrize("raw,expected", [
+        (b'caf\xe9', 'caf�'),
+        (b'\x80leading', '�leading'),
+        (b'trailing\xff', 'trailing�'),
+        (b'\xff\xfe', '��'),
+    ])
+    def test_every_invalid_shape_is_replaced(self, raw, expected):
+        """Leading, trailing and repeated bad bytes all decode"""
+        parser = SafeHTMLParser()
+        parser.reset()
+        parser.reset_safe()
+        parser.feed(raw)
+        parser.close()
+        assert parser.raw == expected
+
+    def test_valid_utf8_bytes_still_decode(self):
+        """The replace fallback must not mangle a well-formed body"""
+        parser = SafeHTMLParser()
+        parser.reset()
+        parser.reset_safe()
+        parser.feed('café'.encode('utf-8'))
+        parser.close()
+        assert parser.raw == 'café'
+
+    def test_str_body_passes_through_undisturbed(self):
+        """The daemon hands over str; it must not be re-decoded"""
+        parser = SafeHTMLParser()
+        parser.reset()
+        parser.reset_safe()
+        parser.feed('café')
+        parser.close()
+        assert parser.raw == 'café'
+
+    def test_markup_around_an_invalid_byte_still_sanitises(self):
+        """A bad byte must not derail the sanitisation of the rest"""
+        out = sanitise(b'<b>caf\xe9</b><script>x</script>')
+        assert '<b>' in out
+        assert '<script' not in out
+
+
+class TestAttributeNameQuoting:
+    """
+    ``quote_plus`` on the attribute *name* is the other half of the
+    breakout surface that escaping values closed. Pinned so it cannot be
+    "simplified" away: without it these names reach the output raw.
+    """
+
+    @pytest.mark.parametrize("name,encoded", [
+        ('a<b', 'a%3Cb'),
+        ('a"b', 'a%22b'),
+        ("a'b", 'a%27b'),
+        ('a&b', 'a%26b'),
+        ('a%b', 'a%25b'),
+        ('a+b', 'a%2Bb'),
+        ('a\\b', 'a%5Cb'),
+        ('café', 'caf%C3%A9'),
+    ])
+    def test_special_characters_in_a_name_are_percent_encoded(
+            self, name, encoded):
+        """Every character that could break out of the tag is encoded"""
+        out = sanitise('<b %s="2">x</b>' % name)
+        assert out == '<b %s="2">x</b>' % encoded
+
+    def test_a_quote_in_a_name_cannot_close_the_attribute(self):
+        """The sharp case: a bare " in a name would end the quoting run"""
+        out = sanitise('<b a"b="2">x</b>')
+        assert out.count('"') == 2      # only the pair around the value
+        assert 'a%22b' in out
+
+    # 'src' is deliberately absent: it is not an ordinary name here, it is
+    # emptied by the external-source rule (covered above), which would make
+    # this test assert the wrong thing for the wrong reason.
+    @pytest.mark.parametrize("name", [
+        'href', 'class', 'color', 'align', 'data-x', 'my_attr',
+    ])
+    def test_ordinary_names_are_untouched(self, name):
+        """Blast radius: normal attribute names pass through unchanged"""
+        out = sanitise('<b %s="2">x</b>' % name)
+        assert out == '<b %s="2">x</b>' % name

@@ -9,7 +9,7 @@
 > as background), and `phase-N-report.md` files are *history* — what each phase
 > actually did and what its review found. This file is the *future*.
 >
-> Last updated: 2026-08-13, during Phase 4 (4.8 API-sweep backlog closed).
+> Last updated: 2026-08-13, after Phase 5 (the PyQt4 → PyQt6 GUI port).
 
 ## Goals, in priority order
 
@@ -39,7 +39,20 @@
 - **Prefer deleting straddle code to porting it.**
 - **Headless first.**
 
-## Current state (Phase 4 complete)
+## Current state (Phase 5 complete — the GUI runs again)
+
+**Phase 5 ported `src/bitmessageqt/` to PyQt6 on Python 3.14.** The desktop app
+builds and runs: `MyForm` constructs with all six tabs, the promoted widgets
+(`STreeWidget`, `STableWidget`, `MessageView`) survive, icons resolve, and a
+`UISignalQueue` command round-trips to its slot. It was three ports in one —
+PyQt4→PyQt6, Python 2→3, and Python-2 implicit-relative imports → explicit
+relative. `grep -rn 'PyQt4\|PyQt5' src/` is clean outside test prose. Suites:
+**476 daemon + 79 GUI**, with `flake8`/`pycodestyle`/`bandit` now gating
+`bitmessageqt` and `plugins` too. Full detail in
+[phase-5-report.md](phase-5-report.md); the idiom/API contract everything was
+built to is [gui-port-contracts.md](gui-port-contracts.md).
+
+## Earlier state (Phase 4 complete)
 
 Phases 0 (boot), 1 (crypto/PoW), 2 (wire/TLS/codec) and 3 (dependencies,
 packaging, uv) are complete and committed. Phase 4 is done: 4.1, 4.2, 4.3, 4.4,
@@ -76,8 +89,9 @@ config-gated optional feature rather than porting it to `aiosmtpd`.
 ## Validation commands
 
 ```bash
-uv sync --group dev                 # environment from uv.lock (+ --extra json)
-uv run pytest tests/                # regression suite (393 passed, 0 xfailed)
+uv sync --group dev --extra qt      # environment from uv.lock (+ --extra json / qt / tor)
+uv run pytest tests/                # regression suite (476 passed, 5 skipped)
+QT_QPA_PLATFORM=offscreen uv run pytest src/bitmessageqt/tests/   # GUI suite (79 passed)
 uv run pytest tests/ -m 'not slow'  # skip the tests that start a real daemon
 PYBITMESSAGE_TEST_TOR=1 uv run pytest tests/ -m tor   # needs tor + the tor extra
 uv run python checkdeps.py          # dependency + C++ toolchain check
@@ -86,7 +100,7 @@ uv build                            # sdist + wheel (compiles bitmsghash)
 uv run python src/bitmessagemain.py -t   # boot, self-test, clean exit
 uv run python src/bitmessagemain.py -f   # foreground daemon (SIGTERM stops it)
 
-uv run flake8 src && uv run pycodestyle src   # blocking lint
+uv run flake8 src && uv run pycodestyle src   # blocking lint (now covers bitmessageqt + plugins)
 uv run bandit -r -q -s B101,B411,B413,B608 \
   -x '*/bitmessagecurses/*,*/bitmessageqt/*,*/tests/*' src
 uv run pylint --exit-zero src                 # advisory
@@ -300,7 +314,12 @@ real time — Tor bootstrap alone is 30–60 s per node.
 
 | Item | Why deferred |
 |---|---|
-| PyQt4 → Qt6 GUI port (`src/bitmessageqt`, 25 `.py` + 17 `.ui`) | Independent track, weeks of work, never blocks the daemon. It is a **dual port** — PyQt4→PyQt6 *and* Python 2→3 (the package was excluded from the Phase 4.2 cleanup, so `unicode()`/`cgi`/`Queue` etc. remain). Planned for a parallel agent team in [gui-port-plan.md](gui-port-plan.md) (ownership, the Qt-idiom + UISignaler contracts, validation); drive it with `/build-with-agent-team`. |
+| Tracked private keys in `src/bitmessagekivy/tests/sampleData/keys.dat` | Contains real WIF `privsigningkey`/`privencryptionkey` values. **Predates all of this work** (present in the initial commit), is upstream test-fixture data, and `bitmessagekivy` is out of scope — so removing it, rotating it, or rewriting history is a deliberate decision of its own. `keys.dat` is now gitignored so no *new* one can be committed. |
+| `migrationwizard.py` — dead, and never worked | After the GUI port removed `__init__.py`'s unused import, nothing in the tree references `Ui_MigrationWizard`; even before, that import was its only reference, so the wizard was never reachable from the running app. It is also a sketch rather than a feature: the addresses page ignores its `addresses` argument, the GPU page asks a question with no control to answer it, and the conclusion page announces a migration it never performs. Ported and green (87 lines); deletion left as a separate call. |
+| `__init__.py:2871`'s PoW progress indicator | `int(50 + 20 * (pendingUpload() / maxPendingUpload))` — Python 2's floor division pinned this to `{50, 70}`; Python 3 gives a smooth 50→70. An accepted behaviour change (a status string that touches nothing), recorded rather than reverted. `:2843` is *not* affected — `int()` wraps the whole expression there, so both Pythons agree exactly. |
+| Four latent slot exceptions in `__init__.py` | Pre-existing and identical under PyQt4/Py2, found by *running* the slots: `playSound`'s `_theme_player` `AttributeError` when `notifierInit` returns early; `UnboundLocalError` in `on_action_InboxMessageForceHtml`/`on_action_InboxReply`/`on_context_menuSent` when the row is not yet in `inbox` (reachable — `displayNewInboxMessage` inserts the table row first); and two `False`-sentinel `AttributeError`s in `getCurrentSearchLine`/`handleKeyPress` believed unreachable. Now log-only rather than fatal, because `debug.py` installs a `sys.excepthook`. |
+| `shared.py:140` `reloadBroadcastSendersForWhichImWatching()` | `encodeVarint(version) + encodeVarint(stream) + ripe` raises `TypeError: can't concat str to bytes` when `decodeAddress()` fails, because it returns `ripe` as **bytes on success but `''` (str) on failure** — so one undecodable address in `subscriptions` breaks the whole reload. Python 2 concatenated happily and built a silently wrong subscription key. A **daemon-side** Py3 surfacing of an older latent bug, reachable from the GUI on every subscribe/enable/disable and from `api.py`'s subscription methods. Found during the GUI port; not fixed there because it is daemon code. |
+| PyQt4 → Qt6 GUI port | ✅ **Done** — see [phase-5-report.md](phase-5-report.md). |
 | `.readthedocs.yml` + `docs/requirements.txt` | Still py2.7/py2-era Sphinx pins. Docs build is out of the daemon's critical path. |
 | `packages/` (AppImage, snap, winebuild), `.buildbot/` | Describe py2 builds; only matters when we ship binaries again. |
 | Kivy/Android stack | Its pins (kivy 2.1, Pillow 9.4, pydantic 1.10) support nothing above 3.10; excluded from the main lock by design. |
@@ -337,9 +356,33 @@ real time — Tor bootstrap alone is 30–60 s per node.
 
 ## Traps worth knowing before you debug something for an hour
 
+- **`-t` is no longer Qt-free.** `src/tests/core.py:420` imports
+  `bitmessageqt.tests` inside a `try/except ImportError`. That line is untouched
+  by the GUI port, but it was *dead* while PyQt4 was uninstallable; adding the
+  `qt` extra switched it on, so `bitmessagemain.py -t` now imports PyQt6 and the
+  whole GUI package. It is still not a daemon-path violation (`test_core.run()`
+  only runs under `state.testmode`, and no `QApplication` is created), but **`-t`
+  can no longer be cited as evidence that the daemon loads no Qt — only `-f`
+  proves that.**
+- **Python's `.pyc` here is timestamp-based with 1-second mtime resolution.** A
+  mutate → test → restore cycle that rewrites a file twice within one second,
+  restoring a *same-size* file, keeps executing **stale bytecode**. This cost an
+  hour during the GUI port: reference images were generated from a pre-fix
+  module, and a "0 pixels differ" parity check appeared to confirm a fix while
+  measuring the old code. Clear `__pycache__` (or set
+  `PYTHONDONTWRITEBYTECODE=1`) before any differential or mutation measurement.
+- **An exception inside a Qt virtual aborts the interpreter** (exit 134) unless a
+  `sys.excepthook` is installed — and `debug.py:68` installs one, so in the app
+  it is *silently swallowed* and logged instead. Importing a `bitmessageqt`
+  submodule directly does **not** install it. Both defaults are wrong for tests;
+  `src/bitmessageqt/tests/conftest.py` installs a hook that records and fails.
 - `bitmessagemain -d` SIGTERMs its foreground ancestors as the daemonize
   ready-protocol, so the launching shell sees **exit 143 on a healthy start** —
   not a hang or a timeout. Use `-f` when you want a supervisable process.
+- `pgrep -x PyBitmessage` matches **every** daemon on the host, including other
+  people's sandboxes. Check the specific PID from `<BITMESSAGE_HOME>/singleton.lock`
+  with `kill -0`, or you will read someone else's daemon as your own failure to
+  shut down.
 - `-d -t` self-stops roughly 30 s after `last_api_response`.
 - Kill test daemons via the PID in `<BITMESSAGE_HOME>/singleton.lock`; a
   `Popen` handle refers to the launcher that already exited.

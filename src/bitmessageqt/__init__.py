@@ -4262,7 +4262,13 @@ class BitmessageQtApplication(QtWidgets.QApplication):
         """Get window style set in config or default"""
         return config.safeGet(
             'bitmessagesettings', 'windowstyle',
-            'Windows' if is_windows else 'GTK+'
+            # Qt6 dropped the GTK+ style. QApplication.setStyle() with an
+            # unknown name is a silent no-op, and settings.py matches this
+            # value against QStyleFactory.keys() to preselect the combo --
+            # so 'GTK+' meant the app was never styled as intended and the
+            # Settings dialog showed (and could save) an unrelated style.
+            # Fusion is the style Qt6 guarantees on every platform.
+            'Windows' if is_windows else 'Fusion'
         )
 
     def __init__(self, *argv):

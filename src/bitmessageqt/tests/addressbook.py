@@ -8,11 +8,16 @@ collect it -- the filename does not match ``test_*.py``).
 import helper_addressbook
 from bitmessageqt.support import createAddressIfNeeded
 
-from .main import TestBase
+from .main import TestBase, require_daemon_thread
 
 
 class TestAddressbook(TestBase):
     """Test case for addressbook"""
+
+    def setUp(self):
+        # createAddressIfNeeded() blocks until the generator answers
+        require_daemon_thread('addressGenerator')
+        super(TestAddressbook, self).setUp()
 
     def test_add_own_address_to_addressbook(self):
         """Checking own address adding in addressbook"""

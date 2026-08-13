@@ -14,7 +14,7 @@ import sys
 
 from shared import isAddressInMyAddressBook
 
-from .main import TestBase
+from .main import TestBase, require_daemon_thread
 
 
 class TestSupport(TestBase):
@@ -24,6 +24,9 @@ class TestSupport(TestBase):
 
     def test(self):
         """trigger menu action "Contact Support" and check the result"""
+        # actionSupport -> createSupportMessage -> createAddressIfNeeded,
+        # which waits on the generator rather than failing without it
+        require_daemon_thread('addressGenerator')
         ui = self.window.ui
         self.assertEqual(ui.lineEditTo.text(), '')
         self.assertEqual(ui.lineEditSubject.text(), '')
