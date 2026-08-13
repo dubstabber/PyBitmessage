@@ -445,7 +445,27 @@ Imports of **top-level** `src/` modules stay absolute — `import queues`,
 `from tr import _translate`, `from bmconfigparser import config`,
 `from helper_sql import sqlQuery`, `import paths`, `import state`.
 
-### 1.9 `super()` calls
+### 1.9 PyQt6 sip classes cooperate with the MRO — a mixin's `__init__` now runs
+
+*(found by dialogs-address)*
+
+In `class AddressDataDialog(QDialog, AddressCheckMixin)`, **PyQt6's
+`QDialog.__init__` chains on to `AddressCheckMixin.__init__`**. PyQt4 never made
+that call. So a mixin `__init__` that touches widgets now runs *before*
+`widgets.load()` has created them — an `AttributeError` in the constructor.
+
+All three spellings chain identically — `super().__init__()`, the unbound
+`QDialog.__init__(self, …)`, and the Contract-1.9 grandparent skip — so **there is
+no way to opt out**. The mixin has to tolerate the early call: guard on the
+widget existing, and keep the subclass's explicit `Mixin.__init__(self)` as the
+call that does the wiring, preserving Qt4 ordering.
+
+**Sweep your parcel for `class X(SomeQtClass, Mixin)` where `Mixin` defines
+`__init__`.** Verified safe because they define no `__init__`:
+`settingsmixin.SettingsMixin`, `foldertree.AccountMixin`,
+`addressvalidator.AddressPassPhraseValidatorMixin`.
+
+### 1.10 `super()` calls
 
 The old code contains `super(QtGui.QTreeWidgetItem, self).__init__()` — a
 deliberate *grandparent skip* (calls `object.__init__`, bypassing the mixin MRO),
@@ -552,6 +572,9 @@ queues.addressGeneratorQueue.put((
     'createRandomAddress', addressVersion, streamNumber, label, 1, "",
     eighteenByteRipe, nonceTrialsPerByte, payloadLengthExtraBytes))
 #   label: str
+# NOTE: class_addressGenerator dispatches on len(queueValue), and BOTH the
+# 7-tuple and the 9-tuple forms are valid. NewAddressDialog sends the
+# 7-tuple, which is what the Qt4 code sent -- do not "normalise" it.
 
 queues.addressGeneratorQueue.put((
     'createDeterministicAddresses', addressVersion, streamNumber, label,

@@ -168,7 +168,7 @@ class AddressPassPhraseValidatorMixin(object):
 
         # check through generator. The passphrase is key material and the
         # generator hashes it directly, so it goes on the queue as utf-8
-        # bytes -- what PyQt4's QString.toUtf8() used to yield for free.
+        # bytes -- what the old QString utf-8 conversion yielded for free.
         # The label stays text, exactly as api.py builds it.
         if address is None:
             addressGeneratorQueue.put((

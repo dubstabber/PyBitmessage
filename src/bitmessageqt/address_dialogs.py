@@ -22,8 +22,17 @@ class AddressCheckMixin(object):
     """Base address validation class for QT UI"""
 
     def __init__(self):
+        # PyQt6's sip classes cooperate with the MRO: QDialog.__init__
+        # chains on to this mixin, so it runs once from
+        # AddressDataDialog.__init__ -- before widgets.load() has created
+        # lineEditAddress -- and again from the subclass afterwards.
+        # Qt4 never made that first call. Wire the signal only when the
+        # form is actually there; the explicit second call is the one
+        # that connects, which restores the Qt4 ordering.
         self.valid = False
-        self.lineEditAddress.textChanged.connect(self.addressChanged)
+        lineEditAddress = getattr(self, 'lineEditAddress', None)
+        if lineEditAddress is not None:
+            lineEditAddress.textChanged.connect(self.addressChanged)
 
     def _onSuccess(self, addressVersion, streamNumber, ripe):
         pass
@@ -167,7 +176,7 @@ class NewAddressDialog(QtWidgets.QDialog):
                     'createDeterministicAddresses', 4, streamNumberForAddress,
                     "unused deterministic address",
                     self.spinBoxNumberOfAddressesToMake.value(),
-                    # key material: bytes, as PyQt4's toUtf8() used to give
+                    # key material: bytes, as the old QString gave
                     self.lineEditPassphrase.text().encode('utf-8'),
                     self.checkBoxEighteenByteRipe.isChecked()
                 ))
@@ -210,7 +219,7 @@ class NewSubscriptionDialog(AddressDataDialog):
                     _translate(
                         "MainWindow",
                         "Display the %n recent broadcast(s) from this address.",
-                        n=count
+                        None, n=count
                     ))
 
 

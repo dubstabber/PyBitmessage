@@ -54,9 +54,9 @@ class NewChanDialog(QtWidgets.QDialog):
         apiAddressGeneratorReturnQueue.queue.clear()
         # QLineEdit.text() is already str. The passphrase is key material
         # -- the generator hashes it to derive the chan's keys -- so it
-        # goes on the queue as utf-8 bytes, which is exactly what PyQt4's
-        # QString.toUtf8() handed over. The label is text, built the same
-        # way api.py's HandleCreateChan/HandleJoinChan build it.
+        # goes on the queue as utf-8 bytes, which is exactly what the old
+        # QString conversion handed over. The label is text, built the
+        # same way api.py's HandleCreateChan/HandleJoinChan build it.
         passPhrase = self.chanPassPhrase.text()
         label = str_chan + ' ' + passPhrase
         if self.chanAddress.text() == "":
