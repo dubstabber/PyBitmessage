@@ -21,6 +21,7 @@ The desktop app runs again on **PyQt6 6.11 / Qt 6.11 / Python 3.14**.
 | GUI suite `pytest src/bitmessageqt/tests/` | **79 passed** |
 | `flake8 src` / `pycodestyle src` / `bandit` | clean — **now gating `bitmessageqt` and `plugins`** |
 | daemon `-f` + SIGTERM | clean shutdown |
+| `bitmessagemain.py -t` | runs again: **106 tests, all 88 GUI tests passing** (3 pre-existing core failures, see backlog) |
 | GUI offscreen boot | 6 tabs, `BMStatusBar`, non-null window icon, signal round-trip |
 
 The offscreen boot confirms two things that were genuinely at risk: the promoted
@@ -77,6 +78,26 @@ entirely independent of Qt. A file could be perfect PyQt6 and still not import.
 - **`6deb4d4`** — `inspect.stack()` twice per sanitised tag: **3.018s → 0.050s**
   on an 8000-tag message, on the GUI thread. Characterization-first.
 - **`55a14e9`** — identicon rendering parity (see below).
+
+### Found late, in the project's own tooling
+
+- **`-t` hung forever, silently.** `src/tests/core.py` gated an `Xvfb` block on
+  `import bitmessageqt.tests` succeeding. That import used to fail (PyQt4 was
+  uninstallable), so the block never ran; the `qt` extra made it succeed, and
+  `vdisplay.start()` then raised `FileNotFoundError` on any host without the
+  Xvfb *binary* — into a `sys.excepthook` installed two lines earlier that prints
+  nothing, with a non-daemon `sqlThread` keeping the process alive. No output, no
+  traceback, no exit. **CI has Xvfb installed, so it would have passed there.**
+  Replaced with `QT_QPA_PLATFORM=offscreen`.
+- **The slow suite leaked a daemon per run.** `test_daemon_mode_creates_private_files`
+  cleaned up with one SIGTERM, a 5s sleep and an assumption. A fresh daemon obeys
+  SIGTERM; ones that have been up a while do not, and only die to SIGKILL. Four
+  accumulated during this phase, at which point the bootstrap servers answer *Too
+  many connections from your IP* and `-t` can no longer complete — which is what
+  blocked two agents. Now escalates and verifies.
+
+Both were found by cleaning up, not by anything failing. Both were invisible
+precisely because the failure mode is *no output*.
 
 ### Reported, not fixed — daemon-side or out of scope
 
