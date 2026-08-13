@@ -52,6 +52,11 @@ from threads import (
     addressGenerator, objectProcessor, singleCleaner, singleWorker, sqlThread)
 
 
+#: guards :func:`signal_handler` against running the shutdown twice
+_shutdown_lock = threading.Lock()
+_shutdown_started = False
+
+
 def signal_handler(signum, frame):
     """Single handler for any signal sent to pybitmessage"""
     process = multiprocessing.current_process()
@@ -72,7 +77,23 @@ def signal_handler(signum, frame):
     # there are possible non-UI variants to run bitmessage
     # which should shutdown especially test-mode
     if state.thisapp.daemon or not state.enableGUI:
-        shutdown.doCleanShutdown()
+        # Off this thread, and only once. Python runs the handler on the
+        # main thread at an arbitrary bytecode boundary, which may be
+        # inside a logging call while that thread holds the handler's
+        # lock. doCleanShutdown() then waits for objectProcessor to raise
+        # state.shutdown to 2 -- and objectProcessor logs just before it
+        # does. Run inline, the interrupted frame never resumes to release
+        # the lock, so the two block on each other and the daemon has to
+        # be SIGKILLed. Re-entry matters too: a second signal would reset
+        # state.shutdown back to 1 and restart the whole sequence.
+        with _shutdown_lock:
+            global _shutdown_started  # pylint: disable=global-statement
+            if _shutdown_started:
+                return
+            _shutdown_started = True
+        threading.Thread(
+            target=shutdown.doCleanShutdown,
+            name='shutdown', daemon=False).start()
     else:
         print('# Thread: %s(%d)' % (thread.name, thread.ident))
         for filename, lineno, name, line in traceback.extract_stack(frame):
