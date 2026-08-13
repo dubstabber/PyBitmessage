@@ -236,15 +236,57 @@ def test_check_pyqt_reports_missing_pyqt6(monkeypatch, caplog):
     assert 'dnf install python3-pyqt6' in caplog.text
 
 
+def _fake_qtcore(pyqt_version, qt_version):
+    """A stand-in for PyQt6.QtCore reporting the given versions"""
+    def as_str(hexversion):
+        return '%d.%d.%d' % (
+            hexversion >> 16, (hexversion >> 8) & 0xFF, hexversion & 0xFF)
+
+    return types.SimpleNamespace(
+        PYQT_VERSION=pyqt_version, PYQT_VERSION_STR=as_str(pyqt_version),
+        QT_VERSION=qt_version, QT_VERSION_STR=as_str(qt_version))
+
+
+def _patch_qtcore(monkeypatch, qtcore):
+    monkeypatch.setattr(
+        depends, 'try_import', lambda module, log_extra=False: qtcore)
+
+
 def test_check_pyqt_rejects_a_qt_below_the_floor(monkeypatch, caplog):
     """The floor is PyQt6 >= 6.6, matching the 'qt' extra in pyproject"""
-    fake_qtcore = types.SimpleNamespace(
-        PYQT_VERSION=0x60200, PYQT_VERSION_STR='6.2.0',
-        QT_VERSION=0x60200, QT_VERSION_STR='6.2.0')
-    monkeypatch.setattr(
-        depends, 'try_import', lambda module, log_extra=False: fake_qtcore)
+    _patch_qtcore(monkeypatch, _fake_qtcore(0x60200, 0x60200))
     assert depends.check_pyqt() is False
     assert 'too old' in caplog.text
+
+
+# The two floors are checked independently, so a fixture below *both* of
+# them cannot tell them apart: delete either check and such a test stays
+# green. These pin one floor each. The low-binding/new-Qt combination is
+# a real shipping configuration -- a distro that updates Qt ahead of the
+# Python bindings -- and bitmessagemain.py:145 uses this answer to decide
+# whether to refuse to start the GUI.
+def test_check_pyqt_rejects_an_old_binding_against_a_new_qt(
+        monkeypatch, caplog):
+    """PyQt 6.2 bound against Qt 6.8: the PyQt floor alone must reject"""
+    _patch_qtcore(monkeypatch, _fake_qtcore(0x60200, 0x60800))
+    assert depends.check_pyqt() is False
+    assert 'This version of PyQt is too old' in caplog.text
+    assert 'This version of Qt is too old' not in caplog.text
+
+
+def test_check_pyqt_rejects_an_old_qt_under_a_new_binding(
+        monkeypatch, caplog):
+    """PyQt 6.8 against Qt 6.2: the Qt floor alone must reject"""
+    _patch_qtcore(monkeypatch, _fake_qtcore(0x60800, 0x60200))
+    assert depends.check_pyqt() is False
+    assert 'This version of Qt is too old' in caplog.text
+    assert 'This version of PyQt is too old' not in caplog.text
+
+
+def test_check_pyqt_accepts_exactly_the_floor(monkeypatch):
+    """6.6.0/6.6.0 is supported: the comparison must be <, not <="""
+    _patch_qtcore(monkeypatch, _fake_qtcore(0x60600, 0x60600))
+    assert depends.check_pyqt() is True
 
 
 def test_qt_floor_matches_pyproject():
