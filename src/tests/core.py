@@ -3,6 +3,7 @@ Tests for core and those that do not work outside
 (because of import error for example)
 """
 
+import atexit
 import os
 import pickle  # nosec
 import queue
@@ -439,6 +440,33 @@ def run():
     else:
         qt_tests = loader.loadTestsFromModule(bitmessageqt.tests)
         suite.addTests(qt_tests)
+
+    # `-t` runs against whatever BITMESSAGE_HOME points at, which for a
+    # user following the documented smoke-test command is their REAL
+    # profile -- and several tests below are destructive to knownnodes.dat
+    # (_wipe_knownnodes, _outdate_knownnodes, pickle_knownnodes, and
+    # cleanup(files=('knownnodes.dat',))). A user who ran `-t` was left
+    # with an emptied or pickled peer cache and no way to connect.
+    #
+    # This was latent for years because `-t` stalled on a live-network
+    # test long before reaching them; unblocking the runner is what made
+    # it bite. Snapshot the file and put it back however the run ends.
+    _knownnodes_backup = None
+    if os.path.exists(knownnodes_file):
+        with open(knownnodes_file, 'rb') as src:
+            _knownnodes_backup = src.read()
+
+    def _restore_knownnodes():
+        """Undo the destructive knownnodes tests' damage"""
+        if _knownnodes_backup is None:
+            # There was none before the run; do not leave test data behind.
+            if os.path.exists(knownnodes_file):
+                os.remove(knownnodes_file)
+            return
+        with open(knownnodes_file, 'wb') as dst:
+            dst.write(_knownnodes_backup)
+
+    atexit.register(_restore_knownnodes)
 
     def keep_exc(ex_cls, exc, tb):
         """Own exception hook for test cases
