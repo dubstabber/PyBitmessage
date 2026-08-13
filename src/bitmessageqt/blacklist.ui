@@ -101,8 +101,6 @@
    <header>bitmessageqt/settingsmixin.h</header>
   </customwidget>
  </customwidgets>
- <resources>
-  <include location="bitmessage_icons.qrc"/>
- </resources>
+ <resources/>
  <connections/>
 </ui>

@@ -17,7 +17,7 @@ class LanguageBox(QtWidgets.QComboBox):
     }
 
     def __init__(self, parent=None):
-        # Deliberate grandparent skip, preserved from the PyQt4 source.
+        # Deliberate grandparent skip, preserved from the Qt4 source.
         super(QtWidgets.QComboBox, self).__init__(parent)  # pylint: disable=bad-super-call
         self.populate()
 
@@ -46,8 +46,7 @@ class LanguageBox(QtWidgets.QComboBox):
         configuredLocale = config.safeGet(
             'bitmessagesettings', 'userlocale', "system")
         for i in range(self.count()):
-            # itemData() is the stored str now, not a QVariant, so this
-            # comparison actually matches (it never did under PyQt4).
+            # itemData() hands back the stored locale str directly.
             if self.itemData(i) == configuredLocale:
                 self.setCurrentIndex(i)
                 break

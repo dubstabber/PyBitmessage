@@ -16,6 +16,18 @@ from .retranslateui import RetranslateMixin
 from .uisignaler import UISignaler
 
 
+def _text(value):
+    """
+    Render a peer-supplied value for display.
+
+    ``bmproto`` keeps ``userAgent`` as the raw wire ``bytes``, so under
+    Python 3 ``"%s" % value`` would put ``b'/PyBitmessage:0.6.3.2/'`` --
+    the repr -- in the peers table.  The value comes off the network, so
+    decode defensively.
+    """
+    return value.decode('utf-8', 'replace') if isinstance(value, bytes) else value
+
+
 class NetworkStatus(QtWidgets.QWidget, RetranslateMixin):
     """Network status tab"""
     def __init__(self, parent=None):
@@ -163,11 +175,11 @@ class NetworkStatus(QtWidgets.QWidget, RetranslateMixin):
             )
             self.tableWidgetConnectionCount.setItem(
                 0, 2,
-                QtWidgets.QTableWidgetItem("%s" % (c.userAgent))
+                QtWidgets.QTableWidgetItem("%s" % (_text(c.userAgent)))
             )
             self.tableWidgetConnectionCount.setItem(
                 0, 3,
-                QtWidgets.QTableWidgetItem("%s" % (c.tlsVersion))
+                QtWidgets.QTableWidgetItem("%s" % (_text(c.tlsVersion)))
             )
             self.tableWidgetConnectionCount.setItem(
                 0, 4,
@@ -200,8 +212,8 @@ class NetworkStatus(QtWidgets.QWidget, RetranslateMixin):
             if not connectionpool.pool.inboundConnections:
                 self.window().setStatusIcon('yellow')
             for i in range(self.tableWidgetConnectionCount.rowCount()):
-                # data() hands back the stored Python object; there is no
-                # QVariant to unwrap.
+                # data() hands back the stored Python object directly --
+                # nothing to unwrap.
                 if self.tableWidgetConnectionCount.item(i, 0).data(
                         QtCore.Qt.ItemDataRole.UserRole) != destination:
                     continue
