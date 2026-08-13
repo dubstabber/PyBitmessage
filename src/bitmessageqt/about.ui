@@ -20,7 +20,7 @@
 	  <string notr="true"/>
 	</property>
 	<property name="pixmap">
-	  <pixmap resource="bitmessage_icons.qrc">:/newPrefix/images/can-icon-24px.png</pixmap>
+	  <pixmap>newPrefix:images/can-icon-24px.png</pixmap>
 	</property>
 	<property name="alignment">
 	  <set>Qt::AlignCenter</set>
@@ -88,9 +88,7 @@
     </item>
   </layout>
  </widget>
- <resources>
-  <include location="bitmessage_icons.qrc"/>
- </resources>
+ <resources/>
  <connections>
   <connection>
    <sender>buttonBox</sender>

@@ -17,8 +17,13 @@
 
 **In scope:** `src/bitmessageqt/**`, `src/tr.py`, `src/qidenticon.py`,
 `src/depends.py` (PyQt version probe), `src/plugins/menu_qrcode.py`,
-`src/build_osx.py`, `src/bitmessageqt/tests/**`, `tests/test_identicon.py`,
-and the `qt` extra in `pyproject.toml`.
+`src/build_osx.py`, `src/bitmessageqt/tests/**`, `src/tests/test_identicon.py`,
+`tests/regression/test_checkdeps.py`, and the `qt` extra in `pyproject.toml`.
+
+*(Corrected 2026-08-13: the identicon test is `src/tests/test_identicon.py`, in
+the project's original suite — not `tests/test_identicon.py`. `tests/pytest.ini`
+sets `testpaths = regression`, so `uv run pytest tests/` never collected it and
+its `from PyQt5 import …` has been dead-skipped rather than green.)*
 
 **Out of scope — do not edit:** every daemon module (`api.py`, `protocol.py`,
 `class_*.py`, `network/`, `pyelliptic/`, `helper_*.py`, `queues.py`, `state.py`,
@@ -245,6 +250,66 @@ Rules:
 | `QVariant.toPyObject()` / `.toString()` / `.toByteArray()` | delete the call; the value is already a Python object |
 | `x.text().toUtf8()` | `x.text()` — already `str` (see §1.6) |
 | `QApplication.translate(ctx, txt, None, QApplication.UnicodeUTF8)` | `QApplication.translate(ctx, txt)` |
+| `item.setTextColor(color)` on a **`QTableWidgetItem`** | `item.setForeground(color)` (takes a `QColor` directly). *`QTextEdit.setTextColor` still exists — this is the item-view one only.* |
+| `header.setResizeMode(...)` | `header.setSectionResizeMode(...)` |
+
+#### `QValidator.validate()` reimplementations — a process-abort, not an exception
+
+*(found by dialogs-address, independently reproduced)*
+
+PyQt4: `validate(input, pos) -> (State, int)`.
+**PyQt6: `validate(input, pos) -> (State, str, int)`** — the possibly-fixed-up
+string comes back too. Return the old 2-tuple and PyQt raises
+`TypeError: invalid result from …validate()` **and aborts the process (exit 134)**.
+
+The vicious part: it does not fail at import, at construction, or when *you* call
+`validate()` from Python. It only fails when **Qt** calls it — i.e. the first
+keystroke into the `QLineEdit`. `qtcheck.py` and "instantiate the dialog" both
+pass, and it still dies in the user's hands. If you reimplement `validate()`,
+return `(state, s, pos)` from **every** branch, including implicit `None`
+fall-throughs, and exercise it by actually typing into the widget:
+
+```python
+le = QtWidgets.QLineEdit(); le.setValidator(v); le.insert('x')   # must survive
+```
+
+The only reimplementation in the tree is `addressvalidator.py`. `settings.py`
+uses the built-in `QIntValidator`, which is unaffected.
+
+#### `_translate`'s dead `encoding` slot — a silent pluralisation loss
+
+*(found by dialogs-settings)*
+
+Qt4 call sites read:
+
+```python
+_translate("networkstatus", "Processed %n public key(s).", None,
+           QtCore.QCoreApplication.CodecForTr, state.numberOfPubkeysProcessed)
+```
+
+`CodecForTr` is removed. Deleting just that argument would have slid the plural
+count into the old 4th parameter `encoding` and **silently stopped pluralising**
+every counter. So `tr._translate` **dropped the dead slot**; the signature is now:
+
+```python
+_translate(context, text, disambiguation=None, n=None)
+```
+
+A leftover 5-argument call is now a loud `TypeError` instead of a silent
+mistranslation. **Write the count as a keyword** — correct under either
+signature:
+
+```python
+_translate("networkstatus", "Processed %n public key(s).", None,
+           n=state.numberOfPubkeysProcessed)
+```
+
+All 12 affected sites are in `src/bitmessageqt/` (`networkstatus.py` ×5,
+`__init__.py` ×6, `bitmessageui.py` ×1, `address_dialogs.py` ×1); no daemon
+module passes ≥4 positional arguments. `bitmessageui.py` additionally defines its
+own pyuic4 `_translate` shim built on `QApplication.UnicodeUTF8` — **delete the
+shim and use `from tr import _translate`**, so the whole GUI shares one
+implementation and gets `.arg()` (Contract 6) for free.
 
 ### 1.6 Python 2 → 3 (applies to *every* owned file, Qt or not)
 

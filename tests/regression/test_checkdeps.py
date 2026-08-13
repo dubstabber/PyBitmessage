@@ -15,12 +15,20 @@ dependency usefully:
 * ``checkdeps.py`` printed "All the dependencies satisfied" and exited 0
   whenever the OS was not in ``PACKAGE_MANAGER`` -- directly after listing
   missing *mandatory* dependencies. CI runs this script as a gate.
+
+The GUI port (PyQt4 -> PyQt6) added a third: ``check_pyqt`` probed
+``PyQt4.QtCore`` and gated on PyQt 4.8 / Qt 4.7, so on a correctly
+installed PyQt6 system ``bitmessagemain.py`` refused to start the GUI.
+The tests at the bottom pin the new probe *and* the headless invariant it
+must not break -- ``import depends`` and the mandatory dependency check
+have to stay Qt-free, because they run on the daemon's boot path.
 """
 
 import os
 import subprocess
 import sys
 import textwrap
+import types
 
 import pytest
 
@@ -139,7 +147,7 @@ def test_checkdeps_exits_nonzero_on_missing_mandatory(tmp_path):
 
 
 def test_checkdeps_passes_when_only_optional_missing(tmp_path):
-    """PyQt4/pyopencl absence is not a failure (headless daemon)"""
+    """PyQt6/pyopencl absence is not a failure (headless daemon)"""
     result = _run_checkdeps(tmp_path)
     assert 'All the mandatory dependencies satisfied' in result.stdout
     assert result.returncode == 0
@@ -175,3 +183,112 @@ def test_extras_are_read_from_pyproject(tmp_path):
         cwd=str(tmp_path), capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert 'ok' in result.stdout
+
+
+# --------------------------------------------------------------------------- #
+# The package table                                                            #
+# --------------------------------------------------------------------------- #
+def test_packages_table_covers_every_catalogued_distro():
+    """checkdeps.prereqToPackages() indexes PACKAGES[mod][distro] unguarded.
+
+    A distro listed in PACKAGE_MANAGER but absent from a PACKAGES entry
+    turns the "here is how to install it" summary into a KeyError.
+    """
+    for module, entry in depends.PACKAGES.items():
+        missing = set(depends.PACKAGE_MANAGER) - set(entry)
+        assert not missing, '%s has no package name for %s' % (
+            module, ', '.join(sorted(missing)))
+
+
+def test_packages_table_names_pyqt6_not_pyqt4():
+    """try_import() looks the hint up by the *module* name it imported.
+
+    ``try_import('PyQt6.QtCore')`` reduces to ``PyQt6``, so a table still
+    keyed on ``PyQt4`` silently loses the install hint entirely.
+    """
+    assert 'PyQt4' not in depends.PACKAGES
+    assert depends.PACKAGES['PyQt6']['optional'] is True
+
+
+# --------------------------------------------------------------------------- #
+# depends.check_pyqt (GUI only -- must stay off the daemon's boot path)        #
+# --------------------------------------------------------------------------- #
+def test_check_pyqt_accepts_the_installed_pyqt6():
+    """bitmessagemain.py:145 refuses to start the GUI when this is False"""
+    pytest.importorskip('PyQt6.QtCore', reason="the 'qt' extra is not installed")
+    assert depends.check_pyqt() is True
+
+
+def test_check_pyqt_reports_missing_pyqt6(monkeypatch, caplog):
+    """A missing PyQt must fail the check and name PyQt6 in the advice"""
+    real_import_module = depends.import_module
+
+    def fake_import_module(name, *args, **kwargs):
+        if name.startswith('PyQt'):
+            raise ImportError('simulated')
+        return real_import_module(name, *args, **kwargs)
+
+    monkeypatch.setattr(depends, 'import_module', fake_import_module)
+    monkeypatch.setattr(depends, 'detectOS', lambda: 'Fedora')
+    assert depends.check_pyqt() is False
+    assert 'PyQt6' in caplog.text
+    assert 'PyQt4' not in caplog.text
+    assert 'dnf install python3-pyqt6' in caplog.text
+
+
+def test_check_pyqt_rejects_a_qt_below_the_floor(monkeypatch, caplog):
+    """The floor is PyQt6 >= 6.6, matching the 'qt' extra in pyproject"""
+    fake_qtcore = types.SimpleNamespace(
+        PYQT_VERSION=0x60200, PYQT_VERSION_STR='6.2.0',
+        QT_VERSION=0x60200, QT_VERSION_STR='6.2.0')
+    monkeypatch.setattr(
+        depends, 'try_import', lambda module, log_extra=False: fake_qtcore)
+    assert depends.check_pyqt() is False
+    assert 'too old' in caplog.text
+
+
+def test_qt_floor_matches_pyproject():
+    """The probe's floor and the 'qt' extra must not drift apart"""
+    tomllib = pytest.importorskip('tomllib')
+    with open(os.path.join(REPO_ROOT, 'pyproject.toml'), 'rb') as src:
+        qt_extra = tomllib.load(src)['project']['optional-dependencies']['qt']
+    assert any('PyQt6>=6.6' in spec for spec in qt_extra), qt_extra
+    with open(depends.__file__) as src:
+        assert '0x60600' in src.read()
+
+
+# --------------------------------------------------------------------------- #
+# Headless-first: the boot path must not need Qt                               #
+# --------------------------------------------------------------------------- #
+def test_importing_depends_does_not_import_qt(tmp_path):
+    """depends is imported at bitmessagemain.py:25, before any UI choice"""
+    script = textwrap.dedent("""
+        import sys
+        sys.path.insert(0, %r)
+        import depends
+        assert not [m for m in sys.modules if m.startswith('PyQt')], [
+            m for m in sys.modules if m.startswith('PyQt')]
+        print('ok')
+    """ % os.path.join(REPO_ROOT, 'src'))
+    result = subprocess.run(  # nosec B603
+        [sys.executable, '-c', script],
+        cwd=str(tmp_path), capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'ok' in result.stdout
+
+
+def test_mandatory_dependency_check_never_probes_qt(monkeypatch):
+    """check_dependencies(optional=False) is what the daemon runs.
+
+    A headless node with no Qt at all has to boot, so check_pyqt must
+    only run when the caller explicitly asks for the optional checks.
+    """
+    called = []
+    monkeypatch.setattr(
+        depends, 'check_pyqt', lambda: called.append('pyqt') or True)
+    monkeypatch.setattr(
+        depends, 'check_curses', lambda: called.append('curses') or True)
+    depends.check_dependencies()
+    assert called == []
+    depends.check_dependencies(optional=True)
+    assert called == ['pyqt', 'curses']

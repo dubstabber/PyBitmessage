@@ -157,5 +157,26 @@ def test_translate_gui_mode_distinguishes_two_digit_markers(monkeypatch):
 def test_translate_gui_mode_plural_form(monkeypatch):
     """The n= form reaches Qt's plural machinery (used by l10n callers)."""
     monkeypatch.setattr(state, "enableGUI", True)
-    assert tr._translate("MainWindow", "%n message(s)", None, None, 3) \
+    assert tr._translate("MainWindow", "%n message(s)", None, n=3) \
         == "3 message(s)"
+
+
+@pytest.mark.skipif(not HAVE_PYQT, reason="needs the 'qt' extra")
+def test_translate_plural_count_is_the_fourth_parameter(monkeypatch):
+    """Positional n still pluralises -- the dead 'encoding' slot is gone.
+
+    Qt4 call sites passed ``QCoreApplication.CodecForTr`` 4th and the
+    plural count 5th.  CodecForTr no longer exists, and had the dead slot
+    been kept, the obvious port -- deleting that argument -- would have
+    slid ``n`` into ``encoding`` and quietly stopped pluralising every
+    counter in the network-status tab.
+    """
+    monkeypatch.setattr(state, "enableGUI", True)
+    assert tr._translate("MainWindow", "%n message(s)", None, 3) \
+        == "3 message(s)"
+
+
+def test_translate_rejects_the_removed_encoding_argument():
+    """A missed CodecForTr conversion must be loud, not silent."""
+    with pytest.raises(TypeError):
+        tr._translate("MainWindow", "%n message(s)", None, "codec", 3)

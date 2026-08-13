@@ -6,7 +6,7 @@ import os
 import sys
 import tempfile
 
-from PyQt4 import QtCore, QtGui  # pylint: disable=import-error
+from PyQt6 import QtCore, QtGui, QtWidgets  # pylint: disable=import-error
 
 import debug
 import defaults
@@ -15,7 +15,6 @@ import openclpow
 import paths
 import queues
 import state
-import widgets
 from bmconfigparser import config as config_obj
 from helper_sql import sqlExecute, sqlStoredProcedure
 from helper_startup import start_proxyconfig
@@ -23,6 +22,7 @@ from network import connectionpool, knownnodes
 from network.announcethread import AnnounceThread
 from network.asyncore_pollchoose import set_rates
 from tr import _translate
+from . import widgets
 
 
 def getSOCKSProxyType(config):

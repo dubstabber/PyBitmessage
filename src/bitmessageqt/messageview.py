@@ -5,18 +5,18 @@ zoom and URL click warning popup
 
 """
 
-from PyQt4 import QtCore, QtGui  # pylint: disable=import-error
+from PyQt6 import QtCore, QtGui, QtWidgets  # pylint: disable=import-error
 
-from safehtmlparser import SafeHTMLParser
+from .safehtmlparser import SafeHTMLParser
 from tr import _translate
 
 
-class MessageView(QtGui.QTextBrowser):
+class MessageView(QtWidgets.QTextBrowser):
     """Message content viewer class, can switch between plaintext and HTML"""
     MODE_PLAIN = 0
     MODE_HTML = 1
 
-    def __init__(self, parent=0):
+    def __init__(self, parent=None):
         super(MessageView, self).__init__(parent)
         self.mode = MessageView.MODE_PLAIN
         self.html = None
@@ -38,8 +38,9 @@ class MessageView(QtGui.QTextBrowser):
 
     def mousePressEvent(self, event):
         """Mouse press button event handler"""
-        if event.button() == QtCore.Qt.LeftButton and self.html and self.html.has_html and self.cursorForPosition(
-                event.pos()).block().blockNumber() == 0:
+        if event.button() == QtCore.Qt.MouseButton.LeftButton and self.html \
+                and self.html.has_html and self.cursorForPosition(
+                    event.pos()).block().blockNumber() == 0:
             if self.mode == MessageView.MODE_PLAIN:
                 self.showHTML()
             else:
@@ -51,22 +52,26 @@ class MessageView(QtGui.QTextBrowser):
         """Mouse wheel scroll event handler"""
         # super will actually automatically take care of zooming
         super(MessageView, self).wheelEvent(event)
+        # Qt6 dropped QWheelEvent.orientation(): a vertical wheel is now a
+        # non-zero y component of angleDelta().
         if (
-                QtGui.QApplication.queryKeyboardModifiers()
-                & QtCore.Qt.ControlModifier) == \
-                QtCore.Qt.ControlModifier \
-                and event.orientation() == QtCore.Qt.Vertical:
+                QtWidgets.QApplication.queryKeyboardModifiers()
+                & QtCore.Qt.KeyboardModifier.ControlModifier) == \
+                QtCore.Qt.KeyboardModifier.ControlModifier \
+                and event.angleDelta().y() != 0:
+            # floor division: Python 2's int / int was floor division, and
+            # a true-division float would render as "Zoom level 100.0%".
             zoom = self.currentFont().pointSize() \
                 * 100 \
-                / self.defaultFontPointSize
-            QtGui.QApplication.activeWindow().statusBar().\
+                // self.defaultFontPointSize
+            QtWidgets.QApplication.activeWindow().statusBar().\
                 showMessage(_translate("MainWindow",
                                        "Zoom level %1%").
                             arg(str(zoom)))
 
     def setWrappingWidth(self, width=None):
         """Set word-wrapping width"""
-        self.setLineWrapMode(QtGui.QTextEdit.FixedPixelWidth)
+        self.setLineWrapMode(QtWidgets.QTextEdit.LineWrapMode.FixedPixelWidth)
         if width is None:
             width = self.width()
         self.setLineWrapColumnOrWidth(width)
@@ -74,14 +79,19 @@ class MessageView(QtGui.QTextBrowser):
     def confirmURL(self, link):
         """Show a dialog requesting URL opening confirmation"""
         if link.scheme() == "mailto":
-            window = QtGui.QApplication.activeWindow()
+            window = QtWidgets.QApplication.activeWindow()
             window.ui.lineEditTo.setText(link.path())
-            if link.hasQueryItem("subject"):
+            # Qt6 has no QUrl.hasQueryItem()/queryItemValue(); the query
+            # accessors live on QUrlQuery. FullyDecoded matches what Qt4
+            # returned (percent-decoded text).
+            query = QtCore.QUrlQuery(link)
+            decoded = QtCore.QUrl.ComponentFormattingOption.FullyDecoded
+            if query.hasQueryItem("subject"):
                 window.ui.lineEditSubject.setText(
-                    link.queryItemValue("subject"))
-            if link.hasQueryItem("body"):
+                    query.queryItemValue("subject", decoded))
+            if query.hasQueryItem("body"):
                 window.ui.textEditMessage.setText(
-                    link.queryItemValue("body"))
+                    query.queryItemValue("body", decoded))
             window.setSendFromComboBox()
             window.ui.tabWidgetSend.setCurrentIndex(0)
             window.ui.tabWidget.setCurrentIndex(
@@ -89,18 +99,23 @@ class MessageView(QtGui.QTextBrowser):
             )
             window.ui.textEditMessage.setFocus()
             return
-        reply = QtGui.QMessageBox.warning(
+        # Qt4's two-button compatibility overload is gone: the buttons to
+        # offer are one OR-ed argument, the default button the next. Both
+        # Yes and No must be offered - this dialog is the only thing between
+        # a message and the browser, so it cannot be a Yes-only prompt.
+        reply = QtWidgets.QMessageBox.warning(
             self,
-            QtGui.QApplication.translate(
+            _translate(
                 "MessageView",
                 "Follow external link"),
-            QtGui.QApplication.translate(
+            _translate(
                 "MessageView",
                 "The link \"%1\" will open in a browser. It may be a security risk, it could de-anonymise you"
-                " or download malicious data. Are you sure?").arg(unicode(link.toString())),
-            QtGui.QMessageBox.Yes,
-            QtGui.QMessageBox.No)
-        if reply == QtGui.QMessageBox.Yes:
+                " or download malicious data. Are you sure?").arg(link.toString()),
+            QtWidgets.QMessageBox.StandardButton.Yes
+            | QtWidgets.QMessageBox.StandardButton.No,
+            QtWidgets.QMessageBox.StandardButton.No)
+        if reply == QtWidgets.QMessageBox.StandardButton.Yes:
             QtGui.QDesktopServices.openUrl(link)
 
     def loadResource(self, restype, name):
@@ -131,10 +146,9 @@ class MessageView(QtGui.QTextBrowser):
                 pos = self.out.find(">", self.outpos)
                 if pos > self.outpos:
                     self.outpos = pos + 1
-            cursor.movePosition(QtGui.QTextCursor.End,
-                                QtGui.QTextCursor.MoveAnchor)
-            cursor.insertHtml(
-                QtCore.QString(self.out[startpos:self.outpos]))
+            cursor.movePosition(QtGui.QTextCursor.MoveOperation.End,
+                                QtGui.QTextCursor.MoveMode.MoveAnchor)
+            cursor.insertHtml(self.out[startpos:self.outpos])
         self.verticalScrollBar().setValue(position)
         self.rendering = False
 
@@ -143,9 +157,8 @@ class MessageView(QtGui.QTextBrowser):
         self.mode = MessageView.MODE_PLAIN
         out = self.html.raw
         if self.html.has_html:
-            out = "<div align=\"center\" style=\"text-decoration: underline;\"><b>" + unicode(
-                QtGui.QApplication.translate(
-                    "MessageView", "HTML detected, click here to display")) + "</b></div><br/>" + out
+            out = "<div align=\"center\" style=\"text-decoration: underline;\"><b>" + _translate(
+                "MessageView", "HTML detected, click here to display") + "</b></div><br/>" + out
         self.out = out
         self.outpos = 0
         self.setHtml("")
@@ -155,8 +168,8 @@ class MessageView(QtGui.QTextBrowser):
         """Render message as HTML"""
         self.mode = MessageView.MODE_HTML
         out = self.html.sanitised
-        out = "<div align=\"center\" style=\"text-decoration: underline;\"><b>" + unicode(
-            QtGui.QApplication.translate("MessageView", "Click here to disable HTML")) + "</b></div><br/>" + out
+        out = "<div align=\"center\" style=\"text-decoration: underline;\"><b>" + _translate(
+            "MessageView", "Click here to disable HTML") + "</b></div><br/>" + out
         self.out = out
         self.outpos = 0
         self.setHtml("")

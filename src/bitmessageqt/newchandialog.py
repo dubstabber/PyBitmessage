@@ -4,19 +4,19 @@ src/bitmessageqt/newchandialog.py
 
 """
 # pylint: disable=import-error,ungrouped-imports,wrong-import-order
-from PyQt4 import QtCore, QtGui
+from PyQt6 import QtCore, QtWidgets
 
-import widgets
 from addresses import addBMIfNotPresent
-from addressvalidator import AddressValidator, PassPhraseValidator
 from queues import (addressGeneratorQueue,
                     apiAddressGeneratorReturnQueue,
                     UISignalQueue)
 from tr import _translate
-from utils import str_chan
+from . import widgets
+from .addressvalidator import AddressValidator, PassPhraseValidator
+from .utils import str_chan
 
 
-class NewChanDialog(QtGui.QDialog):
+class NewChanDialog(QtWidgets.QDialog):
     """The `New Chan` dialog"""
     def __init__(self, parent=None):
         super(NewChanDialog, self).__init__(parent)
@@ -38,12 +38,9 @@ class NewChanDialog(QtGui.QDialog):
                 False))
 
         self.timer = QtCore.QTimer()
-        # pylint: disable=no-member
-        QtCore.QObject.connect(self.timer,
-                               QtCore.SIGNAL("timeout()"),
-                               self.delayedUpdateStatus)
+        self.timer.timeout.connect(self.delayedUpdateStatus)
         self.timer.start(500)  # milliseconds
-        self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         self.show()
 
     def delayedUpdateStatus(self):
@@ -55,16 +52,23 @@ class NewChanDialog(QtGui.QDialog):
         self.timer.stop()
         self.hide()
         apiAddressGeneratorReturnQueue.queue.clear()
-        if self.chanAddress.text().toUtf8() == "":
+        # QLineEdit.text() is already str. The passphrase is key material
+        # -- the generator hashes it to derive the chan's keys -- so it
+        # goes on the queue as utf-8 bytes, which is exactly what PyQt4's
+        # QString.toUtf8() handed over. The label is text, built the same
+        # way api.py's HandleCreateChan/HandleJoinChan build it.
+        passPhrase = self.chanPassPhrase.text()
+        label = str_chan + ' ' + passPhrase
+        if self.chanAddress.text() == "":
             addressGeneratorQueue.put(
-                ('createChan', 4, 1, str_chan + ' ' + str(self.chanPassPhrase.text().toUtf8()),
-                 self.chanPassPhrase.text().toUtf8(),
+                ('createChan', 4, 1, label,
+                 passPhrase.encode('utf-8'),
                  True))
         else:
             addressGeneratorQueue.put(
-                ('joinChan', addBMIfNotPresent(self.chanAddress.text().toUtf8()),
-                 str_chan + ' ' + str(self.chanPassPhrase.text().toUtf8()),
-                 self.chanPassPhrase.text().toUtf8(),
+                ('joinChan', addBMIfNotPresent(self.chanAddress.text()),
+                 label,
+                 passPhrase.encode('utf-8'),
                  True))
         addressGeneratorReturnValue = apiAddressGeneratorReturnQueue.get(True)
         if addressGeneratorReturnValue \
@@ -73,16 +77,16 @@ class NewChanDialog(QtGui.QDialog):
             UISignalQueue.put(('updateStatusBar',
                                _translate("newchandialog",
                                           "Successfully created / joined chan %1").
-                              arg(unicode(self.chanPassPhrase.text()))))  # pylint: disable=undefined-variable
+                              arg(passPhrase)))
             self.parent.ui.tabWidget.setCurrentIndex(
                 self.parent.ui.tabWidget.indexOf(self.parent.ui.chans)
             )
-            self.done(QtGui.QDialog.Accepted)
+            self.done(QtWidgets.QDialog.DialogCode.Accepted)
         else:
             UISignalQueue.put(('updateStatusBar',
                                _translate("newchandialog",
                                           "Chan creation / joining failed")))
-            self.done(QtGui.QDialog.Rejected)
+            self.done(QtWidgets.QDialog.DialogCode.Rejected)
 
     def reject(self):
         """Cancel joining the chan"""
@@ -91,4 +95,4 @@ class NewChanDialog(QtGui.QDialog):
         UISignalQueue.put(('updateStatusBar',
                            _translate("newchandialog",
                                       "Chan creation / joining cancelled")))
-        self.done(QtGui.QDialog.Rejected)
+        self.done(QtWidgets.QDialog.DialogCode.Rejected)

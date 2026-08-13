@@ -57,23 +57,27 @@ PACKAGE_MANAGER = {
 }
 
 PACKAGES = {
-    "PyQt4": {
-        "OpenBSD": "py-qt4",
-        "FreeBSD": "py27-qt4",
-        "Debian": "python-qt4",
-        "Ubuntu": "python-qt4",
-        "Ubuntu 12": "python-qt4",
+    # Keyed on the top-level module name: try_import() reduces
+    # 'PyQt6.QtCore' to 'PyQt6' before looking the install hint up here.
+    # Distros with no PyQt6 package (or none we can name with
+    # confidence) get "", which falls back to the pip advice.
+    "PyQt6": {
+        "OpenBSD": "",
+        "FreeBSD": "",
+        "Debian": "python3-pyqt6",
+        "Ubuntu": "python3-pyqt6",
+        "Ubuntu 12": "",
         "Ubuntu 20": "",
-        "openSUSE": "python-qt",
-        "Fedora": "PyQt4",
-        "Guix": "python2-pyqt@4.11.4",
-        "Gentoo": "dev-python/PyQt4",
+        "openSUSE": "python3-PyQt6",
+        "Fedora": "python3-pyqt6",
+        "Guix": "",
+        "Gentoo": "dev-python/pyqt6",
         "optional": True,
         "description":
         "You only need PyQt if you want to use the GUI."
         " When only running as a daemon, this can be skipped.\n"
-        "However, you would have to install it manually"
-        " because setuptools does not support PyQt."
+        "It is also available as the 'qt' extra"
+        " (pip install .[qt])."
     },
     "msgpack": {
         "OpenBSD": "py3-msgpack",
@@ -380,11 +384,13 @@ def check_curses():
 def check_pyqt():
     """Do pyqt dependency check.
 
-    Here we are checking for PyQt4 with its version, as for it require
-    PyQt 4.8 or later.
+    The GUI is PyQt6; the floor is PyQt 6.6 / Qt 6.6, kept in sync with
+    the 'qt' extra in pyproject.toml. Only the GUI calls this -- a
+    headless daemon must boot with no Qt installed at all, so this is
+    not part of the mandatory check in :func:`check_dependencies`.
     """
     QtCore = try_import(
-        'PyQt4.QtCore', 'PyBitmessage requires PyQt 4.8 or later and Qt 4.7 or later.')
+        'PyQt6.QtCore', 'PyBitmessage requires PyQt6 6.6 or later and Qt 6.6 or later.')
 
     if not QtCore:
         return False
@@ -392,15 +398,15 @@ def check_pyqt():
     logger.info('PyQt Version: %s', QtCore.PYQT_VERSION_STR)
     logger.info('Qt Version: %s', QtCore.QT_VERSION_STR)
     passed = True
-    if QtCore.PYQT_VERSION < 0x40800:
+    if QtCore.PYQT_VERSION < 0x60600:
         logger.error(
-            'This version of PyQt is too old. PyBitmessage requries'
-            ' PyQt 4.8 or later.')
+            'This version of PyQt is too old. PyBitmessage requires'
+            ' PyQt6 6.6 or later.')
         passed = False
-    if QtCore.QT_VERSION < 0x40700:
+    if QtCore.QT_VERSION < 0x60600:
         logger.error(
-            'This version of Qt is too old. PyBitmessage requries'
-            ' Qt 4.7 or later.')
+            'This version of Qt is too old. PyBitmessage requires'
+            ' Qt 6.6 or later.')
         passed = False
     return passed
 

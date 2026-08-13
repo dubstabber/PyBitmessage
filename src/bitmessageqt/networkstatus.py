@@ -4,48 +4,46 @@ Network status tab widget definition.
 
 import time
 
-from PyQt4 import QtCore, QtGui  # pylint: disable=import-error
+from PyQt6 import QtCore, QtGui, QtWidgets  # pylint: disable=import-error
 
 import l10n
 import network.stats
 import state
-import widgets
 from network import connectionpool, knownnodes
-from retranslateui import RetranslateMixin
 from tr import _translate
-from uisignaler import UISignaler
+from . import widgets
+from .retranslateui import RetranslateMixin
+from .uisignaler import UISignaler
 
 
-class NetworkStatus(QtGui.QWidget, RetranslateMixin):
+class NetworkStatus(QtWidgets.QWidget, RetranslateMixin):
     """Network status tab"""
     def __init__(self, parent=None):
         super(NetworkStatus, self).__init__(parent)
         widgets.load('networkstatus.ui', self)
 
         header = self.tableWidgetConnectionCount.horizontalHeader()
-        header.setResizeMode(QtGui.QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(
+            QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
 
         # Somehow this value was 5 when I tested
         if header.sortIndicatorSection() > 4:
-            header.setSortIndicator(0, QtCore.Qt.AscendingOrder)
+            header.setSortIndicator(0, QtCore.Qt.SortOrder.AscendingOrder)
 
         self.startup = time.localtime()
 
         self.UISignalThread = UISignaler.get()
-        # pylint: disable=no-member
-        QtCore.QObject.connect(self.UISignalThread, QtCore.SIGNAL(
-            "updateNumberOfMessagesProcessed()"), self.updateNumberOfMessagesProcessed)
-        QtCore.QObject.connect(self.UISignalThread, QtCore.SIGNAL(
-            "updateNumberOfPubkeysProcessed()"), self.updateNumberOfPubkeysProcessed)
-        QtCore.QObject.connect(self.UISignalThread, QtCore.SIGNAL(
-            "updateNumberOfBroadcastsProcessed()"), self.updateNumberOfBroadcastsProcessed)
-        QtCore.QObject.connect(self.UISignalThread, QtCore.SIGNAL(
-            "updateNetworkStatusTab(PyQt_PyObject,PyQt_PyObject,PyQt_PyObject)"), self.updateNetworkStatusTab)
+        self.UISignalThread.updateNumberOfMessagesProcessed.connect(
+            self.updateNumberOfMessagesProcessed)
+        self.UISignalThread.updateNumberOfPubkeysProcessed.connect(
+            self.updateNumberOfPubkeysProcessed)
+        self.UISignalThread.updateNumberOfBroadcastsProcessed.connect(
+            self.updateNumberOfBroadcastsProcessed)
+        self.UISignalThread.updateNetworkStatusTab.connect(
+            self.updateNetworkStatusTab)
 
         self.timer = QtCore.QTimer()
-
-        QtCore.QObject.connect(self.timer, QtCore.SIGNAL("timeout()"), self.runEveryTwoSeconds)
-        # pylint: enable=no-member
+        self.timer.timeout.connect(self.runEveryTwoSeconds)
 
     def startUpdate(self):
         """Start a timer to update counters every 2 seconds"""
@@ -61,12 +59,7 @@ class NetworkStatus(QtGui.QWidget, RetranslateMixin):
         """Format bytes nicely (SI prefixes)"""
         # pylint: disable=no-self-use
         for x in [
-                _translate(
-                    "networkstatus",
-                    "byte(s)",
-                    None,
-                    QtCore.QCoreApplication.CodecForTr,
-                    num),
+                _translate("networkstatus", "byte(s)", None, n=num),
                 "kB",
                 "MB",
                 "GB",
@@ -89,8 +82,7 @@ class NetworkStatus(QtGui.QWidget, RetranslateMixin):
                 "networkstatus",
                 "Object(s) to be synced: %n",
                 None,
-                QtCore.QCoreApplication.CodecForTr,
-                network.stats.pendingDownload()
+                n=network.stats.pendingDownload()
                 + network.stats.pendingUpload()))
 
     def updateNumberOfMessagesProcessed(self):
@@ -101,8 +93,7 @@ class NetworkStatus(QtGui.QWidget, RetranslateMixin):
                 "networkstatus",
                 "Processed %n person-to-person message(s).",
                 None,
-                QtCore.QCoreApplication.CodecForTr,
-                state.numberOfMessagesProcessed))
+                n=state.numberOfMessagesProcessed))
 
     def updateNumberOfBroadcastsProcessed(self):
         """Update the counter for the number of processed broadcasts"""
@@ -112,8 +103,7 @@ class NetworkStatus(QtGui.QWidget, RetranslateMixin):
                 "networkstatus",
                 "Processed %n broadcast message(s).",
                 None,
-                QtCore.QCoreApplication.CodecForTr,
-                state.numberOfBroadcastsProcessed))
+                n=state.numberOfBroadcastsProcessed))
 
     def updateNumberOfPubkeysProcessed(self):
         """Update the counter for the number of processed pubkeys"""
@@ -123,8 +113,7 @@ class NetworkStatus(QtGui.QWidget, RetranslateMixin):
                 "networkstatus",
                 "Processed %n public key(s).",
                 None,
-                QtCore.QCoreApplication.CodecForTr,
-                state.numberOfPubkeysProcessed))
+                n=state.numberOfPubkeysProcessed))
 
     def updateNumberOfBytes(self):
         """
@@ -169,19 +158,21 @@ class NetworkStatus(QtGui.QWidget, RetranslateMixin):
             self.tableWidgetConnectionCount.insertRow(0)
             self.tableWidgetConnectionCount.setItem(
                 0, 0,
-                QtGui.QTableWidgetItem("%s:%i" % (destination.host, destination.port))
+                QtWidgets.QTableWidgetItem(
+                    "%s:%i" % (destination.host, destination.port))
             )
             self.tableWidgetConnectionCount.setItem(
                 0, 2,
-                QtGui.QTableWidgetItem("%s" % (c.userAgent))
+                QtWidgets.QTableWidgetItem("%s" % (c.userAgent))
             )
             self.tableWidgetConnectionCount.setItem(
                 0, 3,
-                QtGui.QTableWidgetItem("%s" % (c.tlsVersion))
+                QtWidgets.QTableWidgetItem("%s" % (c.tlsVersion))
             )
             self.tableWidgetConnectionCount.setItem(
                 0, 4,
-                QtGui.QTableWidgetItem("%s" % (",".join(map(str, c.streams))))
+                QtWidgets.QTableWidgetItem(
+                    "%s" % (",".join(map(str, c.streams))))
             )
             try:
                 # .. todo:: FIXME: hard coded stream no
@@ -190,24 +181,32 @@ class NetworkStatus(QtGui.QWidget, RetranslateMixin):
                 rating = "-"
             self.tableWidgetConnectionCount.setItem(
                 0, 1,
-                QtGui.QTableWidgetItem("%s" % (rating))
+                QtWidgets.QTableWidgetItem("%s" % (rating))
             )
             brush = QtGui.QBrush(
                 QtGui.QColor("yellow" if outbound else "green"),
-                QtCore.Qt.SolidPattern)
+                QtCore.Qt.BrushStyle.SolidPattern)
             for j in range(1):
                 self.tableWidgetConnectionCount.item(0, j).setBackground(brush)
                 self.tableWidgetConnectionCount.item(0, j).setForeground(
-                    QtGui.QBrush(QtGui.QColor("black"), QtCore.Qt.SolidPattern))
-            self.tableWidgetConnectionCount.item(0, 0).setData(QtCore.Qt.UserRole, destination)
-            self.tableWidgetConnectionCount.item(0, 1).setData(QtCore.Qt.UserRole, outbound)
+                    QtGui.QBrush(
+                        QtGui.QColor("black"),
+                        QtCore.Qt.BrushStyle.SolidPattern))
+            self.tableWidgetConnectionCount.item(0, 0).setData(
+                QtCore.Qt.ItemDataRole.UserRole, destination)
+            self.tableWidgetConnectionCount.item(0, 1).setData(
+                QtCore.Qt.ItemDataRole.UserRole, outbound)
         else:
             if not connectionpool.pool.inboundConnections:
                 self.window().setStatusIcon('yellow')
             for i in range(self.tableWidgetConnectionCount.rowCount()):
-                if self.tableWidgetConnectionCount.item(i, 0).data(QtCore.Qt.UserRole).toPyObject() != destination:
+                # data() hands back the stored Python object; there is no
+                # QVariant to unwrap.
+                if self.tableWidgetConnectionCount.item(i, 0).data(
+                        QtCore.Qt.ItemDataRole.UserRole) != destination:
                     continue
-                if self.tableWidgetConnectionCount.item(i, 1).data(QtCore.Qt.UserRole).toPyObject() == outbound:
+                if self.tableWidgetConnectionCount.item(i, 1).data(
+                        QtCore.Qt.ItemDataRole.UserRole) == outbound:
                     self.tableWidgetConnectionCount.removeRow(i)
                     break
 

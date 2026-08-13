@@ -104,8 +104,16 @@ class TranslatedString(str):
         return TranslatedString(''.join(pieces), tuple(sorted(spans)))
 
 
-def _translate(context, text, disambiguation=None, encoding=None, n=None):
+def _translate(context, text, disambiguation=None, n=None):
     # pylint: disable=unused-argument
+    #
+    # The 4th parameter used to be ``encoding``, always passed as the now
+    # removed ``QCoreApplication.CodecForTr``, with the plural count ``n``
+    # 5th.  Keeping the dead slot would have made the natural port --
+    # deleting the CodecForTr argument -- shift ``n`` into ``encoding``,
+    # silently dropping pluralisation at every call site.  Dropping the
+    # slot instead turns that mistake into a TypeError.  Prefer the
+    # keyword form ``_translate(ctx, text, None, n=count)``.
     return translateText(context, text, n)
 
 

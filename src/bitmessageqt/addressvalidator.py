@@ -4,15 +4,15 @@ Address validator module.
 # pylint: disable=too-many-branches,too-many-arguments
 # pylint: disable=import-error
 
-from Queue import Empty
+from queue import Empty
 
-from PyQt4 import QtGui
+from PyQt6 import QtGui, QtWidgets
 
 from addresses import decodeAddress, addBMIfNotPresent
 from bmconfigparser import config
 from queues import apiAddressGeneratorReturnQueue, addressGeneratorQueue
 from tr import _translate
-from utils import str_chan
+from .utils import str_chan
 
 
 class AddressPassPhraseValidatorMixin(object):
@@ -33,7 +33,8 @@ class AddressPassPhraseValidatorMixin(object):
         self.addressMandatory = addressMandatory
         self.isValid = False
         # save default text
-        self.okButtonLabel = self.buttonBox.button(QtGui.QDialogButtonBox.Ok).text()
+        self.okButtonLabel = self.buttonBox.button(
+            QtWidgets.QDialogButtonBox.StandardButton.Ok).text()
 
     def setError(self, string):
         """Indicate that the validation is pending or failed"""
@@ -45,12 +46,13 @@ class AddressPassPhraseValidatorMixin(object):
             self.feedBackObject.setText(string)
         self.isValid = False
         if self.buttonBox:
-            self.buttonBox.button(QtGui.QDialogButtonBox.Ok).setEnabled(False)
+            okButton = self.buttonBox.button(
+                QtWidgets.QDialogButtonBox.StandardButton.Ok)
+            okButton.setEnabled(False)
             if string is not None and self.feedBackObject is not None:
-                self.buttonBox.button(QtGui.QDialogButtonBox.Ok).setText(
-                    _translate("AddressValidator", "Invalid"))
+                okButton.setText(_translate("AddressValidator", "Invalid"))
             else:
-                self.buttonBox.button(QtGui.QDialogButtonBox.Ok).setText(
+                okButton.setText(
                     _translate("AddressValidator", "Validating..."))
 
     def setOK(self, string):
@@ -63,8 +65,10 @@ class AddressPassPhraseValidatorMixin(object):
             self.feedBackObject.setText(string)
         self.isValid = True
         if self.buttonBox:
-            self.buttonBox.button(QtGui.QDialogButtonBox.Ok).setEnabled(True)
-            self.buttonBox.button(QtGui.QDialogButtonBox.Ok).setText(self.okButtonLabel)
+            okButton = self.buttonBox.button(
+                QtWidgets.QDialogButtonBox.StandardButton.Ok)
+            okButton.setEnabled(True)
+            okButton.setText(self.okButtonLabel)
 
     def checkQueue(self):
         """Validator queue loop"""
@@ -88,47 +92,56 @@ class AddressPassPhraseValidatorMixin(object):
 
         if not addressGeneratorReturnValue:
             self.setError(_translate("AddressValidator", "Address already present as one of your identities."))
-            return (QtGui.QValidator.Intermediate, 0)
+            return (QtGui.QValidator.State.Intermediate, "", 0)
         if addressGeneratorReturnValue[0] == 'chan name does not match address':
             self.setError(
                 _translate(
                     "AddressValidator",
                     "Although the Bitmessage address you "
                     "entered was valid, it doesn't match the chan name."))
-            return (QtGui.QValidator.Intermediate, 0)
+            return (QtGui.QValidator.State.Intermediate, "", 0)
         self.setOK(_translate("MainWindow", "Passphrase and address appear to be valid."))
 
     def returnValid(self):
         """Return the value of whether the validation was successful"""
         if self.isValid:
-            return QtGui.QValidator.Acceptable
-        return QtGui.QValidator.Intermediate
+            return QtGui.QValidator.State.Acceptable
+        return QtGui.QValidator.State.Intermediate
 
-    def validate(self, s, pos):  # pylint: disable=unused-argument
-        """Top level validator method"""
+    def validate(self, s, pos):
+        """
+        Top level validator method
+
+        Qt6 widened the reimplementation contract: ``validate()`` must
+        return ``(State, str, int)`` -- the (possibly fixed up) input as
+        well as the cursor position -- where Qt4 wanted ``(State, int)``.
+        Returning the old 2-tuple aborts the process the first time Qt
+        itself calls this, i.e. on the first keystroke, so every return
+        below hands ``s`` straight back unmodified.
+        """
         if self.addressObject is None:
             address = None
         else:
-            address = str(self.addressObject.text().toUtf8())
+            address = self.addressObject.text()
             if address == "":
                 address = None
         if self.passPhraseObject is None:
             passPhrase = ""
         else:
-            passPhrase = str(self.passPhraseObject.text().toUtf8())
+            passPhrase = self.passPhraseObject.text()
             if passPhrase == "":
                 passPhrase = None
 
         # no chan name
         if passPhrase is None:
             self.setError(_translate("AddressValidator", "Chan name/passphrase needed. You didn't enter a chan name."))
-            return (QtGui.QValidator.Intermediate, pos)
+            return (QtGui.QValidator.State.Intermediate, s, pos)
 
         if self.addressMandatory or address is not None:
             # check if address already exists:
             if address in config.addresses():
                 self.setError(_translate("AddressValidator", "Address already present as one of your identities."))
-                return (QtGui.QValidator.Intermediate, pos)
+                return (QtGui.QValidator.State.Intermediate, s, pos)
 
             # version too high
             if decodeAddress(address)[0] == 'versiontoohigh':
@@ -139,29 +152,37 @@ class AddressPassPhraseValidatorMixin(object):
                         " address might be valid, its version number"
                         " is too new for us to handle. Perhaps you need"
                         " to upgrade Bitmessage."))
-                return (QtGui.QValidator.Intermediate, pos)
+                return (QtGui.QValidator.State.Intermediate, s, pos)
 
             # invalid
             if decodeAddress(address)[0] != 'success':
                 self.setError(_translate("AddressValidator", "The Bitmessage address is not valid."))
-                return (QtGui.QValidator.Intermediate, pos)
+                return (QtGui.QValidator.State.Intermediate, s, pos)
 
         # this just disables the OK button without changing the feedback text
         # but only if triggered by textEdited, not by clicking the Ok button
-        if not self.buttonBox.button(QtGui.QDialogButtonBox.Ok).hasFocus():
+        okButton = self.buttonBox.button(
+            QtWidgets.QDialogButtonBox.StandardButton.Ok)
+        if not okButton.hasFocus():
             self.setError(None)
 
-        # check through generator
+        # check through generator. The passphrase is key material and the
+        # generator hashes it directly, so it goes on the queue as utf-8
+        # bytes -- what PyQt4's QString.toUtf8() used to yield for free.
+        # The label stays text, exactly as api.py builds it.
         if address is None:
-            addressGeneratorQueue.put(('createChan', 4, 1, str_chan + ' ' + str(passPhrase), passPhrase, False))
+            addressGeneratorQueue.put((
+                'createChan', 4, 1, str_chan + ' ' + passPhrase,
+                passPhrase.encode('utf-8'), False))
         else:
-            addressGeneratorQueue.put(
-                ('joinChan', addBMIfNotPresent(address),
-                 "{} {}".format(str_chan, passPhrase), passPhrase, False))
+            addressGeneratorQueue.put((
+                'joinChan', addBMIfNotPresent(address),
+                "{} {}".format(str_chan, passPhrase),
+                passPhrase.encode('utf-8'), False))
 
-        if self.buttonBox.button(QtGui.QDialogButtonBox.Ok).hasFocus():
-            return (self.returnValid(), pos)
-        return (QtGui.QValidator.Intermediate, pos)
+        if okButton.hasFocus():
+            return (self.returnValid(), s, pos)
+        return (QtGui.QValidator.State.Intermediate, s, pos)
 
     def checkData(self):
         """Validator Qt signal interface"""

@@ -3,13 +3,13 @@
 import glob
 import os
 
-from PyQt4 import QtCore, QtGui  # pylint: disable=import-error
+from PyQt6 import QtCore, QtWidgets  # pylint: disable=import-error
 
 import paths
 from bmconfigparser import config
 
 
-class LanguageBox(QtGui.QComboBox):
+class LanguageBox(QtWidgets.QComboBox):
     """LanguageBox class for Qt UI"""
     languageName = {
         "system": "System Settings", "eo": "Esperanto",
@@ -17,17 +17,19 @@ class LanguageBox(QtGui.QComboBox):
     }
 
     def __init__(self, parent=None):
-        super(QtGui.QComboBox, self).__init__(parent)
+        # Deliberate grandparent skip, preserved from the PyQt4 source.
+        super(QtWidgets.QComboBox, self).__init__(parent)  # pylint: disable=bad-super-call
         self.populate()
 
     def populate(self):
         """Populates drop down list with all available languages."""
         self.clear()
         localesPath = os.path.join(paths.codePath(), 'translations')
-        self.addItem(QtGui.QApplication.translate(
+        self.addItem(QtWidgets.QApplication.translate(
             "settingsDialog", "System Settings", "system"), "system")
         self.setCurrentIndex(0)
-        self.setInsertPolicy(QtGui.QComboBox.InsertAlphabetically)
+        self.setInsertPolicy(
+            QtWidgets.QComboBox.InsertPolicy.InsertAlphabetically)
         for translationFile in sorted(
             glob.glob(os.path.join(localesPath, "bitmessage_*.qm"))
         ):
@@ -44,6 +46,8 @@ class LanguageBox(QtGui.QComboBox):
         configuredLocale = config.safeGet(
             'bitmessagesettings', 'userlocale', "system")
         for i in range(self.count()):
+            # itemData() is the stored str now, not a QVariant, so this
+            # comparison actually matches (it never did under PyQt4).
             if self.itemData(i) == configuredLocale:
                 self.setCurrentIndex(i)
                 break

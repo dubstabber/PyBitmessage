@@ -1,11 +1,9 @@
-"""Subclass of HTMLParser.HTMLParser for MessageView widget"""
+"""Subclass of html.parser.HTMLParser for MessageView widget"""
 
 import inspect
 import re
-from HTMLParser import HTMLParser
-
-from urllib import quote_plus
-from urlparse import urlparse
+from html.parser import HTMLParser
+from urllib.parse import quote_plus, urlparse
 
 
 class SafeHTMLParser(HTMLParser):
@@ -62,6 +60,16 @@ class SafeHTMLParser(HTMLParser):
         return text
 
     def __init__(self, *args, **kwargs):
+        # Python 3's HTMLParser defaults to convert_charrefs=True, which
+        # resolves character references and hands the result to
+        # handle_data() -- so "&lt;img src=x&gt;" would arrive as the
+        # literal text "<img src=x>" and handle_data() would append it to
+        # the sanitised output verbatim, reconstructing exactly the markup
+        # this class exists to strip. The Python 2 parser routed references
+        # to handle_charref()/handle_entityref() instead, which re-emit them
+        # still escaped. Keep that behaviour: it is what makes the
+        # sanitisation sound.
+        kwargs['convert_charrefs'] = False
         HTMLParser.__init__(self, *args, **kwargs)
         self.reset()
         self.reset_safe()
@@ -71,8 +79,8 @@ class SafeHTMLParser(HTMLParser):
     def reset_safe(self):
         """Reset runtime variables specific to this class"""
         self.elements = set()
-        self.raw = u""
-        self.sanitised = u""
+        self.raw = ""
+        self.sanitised = ""
         self.has_html = False
         self.allow_picture = False
         self.allow_external_src = False
@@ -123,10 +131,12 @@ class SafeHTMLParser(HTMLParser):
         self.sanitised += "&" + name + ";"
 
     def feed(self, data):
-        try:
-            data = unicode(data, 'utf-8')
-        except UnicodeDecodeError:
-            data = unicode(data, 'utf-8', errors='replace')
+        if isinstance(data, bytes):
+            # Python 2 always decoded here. The daemon hands message bodies
+            # over as str now, so only a stray bytes needs decoding, and
+            # 'replace' covers what used to be the UnicodeDecodeError retry
+            # (a strict decode that succeeds gives the same result).
+            data = data.decode('utf-8', 'replace')
         HTMLParser.feed(self, data)
         tmp = SafeHTMLParser.replace_pre(data)
         tmp = self.uriregex1.sub(r'<a href="\1">\1</a>', tmp)
