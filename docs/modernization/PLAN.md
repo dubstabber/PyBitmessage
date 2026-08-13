@@ -42,9 +42,10 @@
 ## Current state (Phase 4 in progress)
 
 Phases 0 (boot), 1 (crypto/PoW), 2 (wire/TLS/codec) and 3 (dependencies,
-packaging, uv) are complete and committed. Phase 4 is underway: 4.1, 4.2, 4.5,
-4.6 and 4.7 are done. Regression suite: **377 passed, 1 xfailed** (plus 5 opt-in
-Tor tests and 2 slow daemon tests) on Python 3.14.6 / OpenSSL 3.5.7.
+packaging, uv) are complete and committed. Phase 4 is underway: 4.1, 4.2, 4.3,
+4.5, 4.6 and 4.7 are done. Regression suite: **377 passed, 1 xfailed** (plus 5
+opt-in Tor tests and 2 slow daemon tests) on Python 3.14.6 / OpenSSL 3.5.7. The
+in-process `-t` core suite runs again too (Phase 4.3).
 
 **The headline result: a full message round trip between two separate nodes
 over Tor.** Two daemons, each with its own v3 onion service, connected only
@@ -92,8 +93,8 @@ podman build -t pybm . && podman run -d --name pybm pybm && podman stop pybm
 
 ## Phase 4 — API hardening, py2 removal, real-network proof
 
-Each item is commit-sized and independently verifiable. **4.1, 4.2, 4.5, 4.6
-and 4.7 are done**; 4.3 and 4.4 remain.
+Each item is commit-sized and independently verifiable. **4.1, 4.2, 4.3, 4.5,
+4.6 and 4.7 are done**; 4.4 remains.
 
 **4.1 API hardening.** ✅ *Done.* Landed with more than planned, because
 driving the API of a running daemon showed the encoding layer was broken
@@ -164,10 +165,23 @@ still carry py2-era `six` (deferred build recipes); and `class_smtpDeliver`'s
 `email_mime_text(...)` call was translated faithfully to the module import and
 so keeps its latent pre-existing bug (tracked in the backlog table).
 
-**4.3 Fix `src/tests/core.py`** py2-isms (`import Queue`, `itervalues`) and the
-mockbm materialized symlinks. Today the in-process core suite silently
-self-skips under `-t`, so `bitmessagemain.py -t` proves less than it appears to.
-*Acceptance:* `-t` actually runs the core suite and reports its result.
+**4.3 Revive the `-t` core suite.** ✅ *Done.* `src/tests/core.py` had three
+py3 breakages that made `bitmessagemain.py -t` silently self-skip the whole
+in-process suite (the `except ImportError` at `bitmessagemain.py:281` swallowed
+it): `import Queue`, five `.itervalues()`, and — the one that still bit after
+the first two were fixed — a py2 implicit-relative `from common import cleanup`
+(now `from .common import cleanup`, matching the other `src/tests` modules).
+Separately, the six `src/tests/mockbm/pybitmessage/` files that were committed
+as mode-100755 text containing a path string are now real symlinks (mode
+120000) to the modules they name; `compileall src/` is clean and the stale
+`setup.cfg` lint-exclusion comment was corrected. `-t` now runs the verbose
+`TestCore` suite and reports (4 ok / 1 skipped / 0 fail before the live-network
+`test_connection`, which needs a reachable testnet peer, stalls in a sandbox).
+The mockbm package is otherwise dormant — nothing on an active `sys.path`
+imports it — so restoring the symlinks is inert for the test suites and only
+un-breaks the kivy mock app. A 2-lens adversarial review found only the stale
+comment. `core.py` has no other py2-isms; `apinotify_handler.py`'s bare
+`from common` import is left as-is because it runs as a script.
 
 **4.4 Decide `class_smtpServer`** — port to `aiosmtpd` or remove the feature.
 This retires the last xfail either way.
