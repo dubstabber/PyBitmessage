@@ -12,6 +12,7 @@ QtGui/QtWidgets mistake inside a constructor body only fires when that
 constructor runs, so an import check alone would miss it.
 """
 
+import os
 import unittest
 
 from PyQt6 import QtCore, QtGui, QtWidgets  # pylint: disable=import-error
@@ -121,15 +122,48 @@ class TestAddressValidator(WidgetTestCase):
 
         Returning the bare int that Qt4 used would compare False against
         every State member, so the dialog would never enable its Ok
-        button.
+        button. This calls validate() from Python, which checks the
+        return *type* but not the C++ dispatch -- see the keystroke test
+        below for that half.
         """
         from bitmessageqt.addressvalidator import PassPhraseValidator
         line_edit = QtWidgets.QLineEdit()
         button_box = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.StandardButton.Ok)
         validator = PassPhraseValidator(line_edit, buttonBox=button_box)
-        state = validator.validate("", 0)[0]
+        result = validator.validate("", 0)
+        self.assertEqual(
+            len(result), 3,
+            'Qt6 widened the contract to (State, str, int); the Qt4'
+            ' 2-tuple aborts the process when Qt itself calls this')
+        state, text, pos = result
         self.assertIsInstance(state, QtGui.QValidator.State)
+        self.assertIsInstance(text, str)
+        self.assertIsInstance(pos, int)
+
+    def test_validator_survives_a_real_keystroke(self):
+        """Drive validate() from Qt, not from Python.
+
+        A wrong return arity here does not raise into the caller -- Qt is
+        on the stack, so PyQt hands the error to sys.excepthook and the
+        process aborts (exit 134) or the failure is swallowed. Either way
+        it survives every import check and every direct call, and only
+        fires on the user's first keystroke. conftest's autouse guard
+        turns the swallowed case into a failure; a genuine abort would
+        take the run down, which is also unmissable.
+        """
+        from bitmessageqt.addressvalidator import PassPhraseValidator
+
+        line_edit = QtWidgets.QLineEdit()
+        button_box = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.StandardButton.Ok)
+        line_edit.setValidator(
+            PassPhraseValidator(line_edit, buttonBox=button_box))
+
+        # insert() runs the validator through Qt's own input pipeline
+        line_edit.insert('a')
+        line_edit.insert('b')
+        self.assertEqual(line_edit.text(), 'ab')
 
 
 class TestLanguageBox(WidgetTestCase):
@@ -207,10 +241,34 @@ class TestSettingsMixin(WidgetTestCase):
             issubclass(settingsmixin.SMainWindow, QtWidgets.QMainWindow))
 
     def test_settings_roundtrip_without_a_display(self):
-        """saveSettings/loadSettings must not raise offscreen"""
+        """saveSettings/loadSettings must not raise offscreen.
+
+        readState() used to call ``state.toByteArray()`` on the value,
+        a QVariant method that no longer exists; the ported code has to
+        cope with QSettings handing back the object directly.
+        """
         from bitmessageqt import settingsmixin
+
+        settings = QtCore.QSettings()
+        if settings.fileName().startswith(os.path.expanduser('~')):
+            # conftest.py redirects QSettings into the sandbox; without
+            # it (e.g. under bitmessagemain.py -t) this would write a
+            # stray entry into the user's real Qt configuration.
+            self.skipTest(
+                'QSettings is not sandboxed (%s); refusing to write to the'
+                ' user configuration' % settings.fileName())
+
         table = settingsmixin.STableWidget()
         table.setObjectName('testTable')
-        table.setColumnCount(2)
+        table.setColumnCount(3)
+        header = table.horizontalHeader()
+        header.resizeSection(0, 123)
         table.saveSettings()
-        table.loadSettings()
+
+        # observable state, not merely "nothing raised": a fresh widget
+        # must come back with the column width the first one saved
+        restored = settingsmixin.STableWidget()
+        restored.setObjectName('testTable')
+        restored.setColumnCount(3)
+        restored.loadSettings()
+        self.assertEqual(restored.horizontalHeader().sectionSize(0), 123)

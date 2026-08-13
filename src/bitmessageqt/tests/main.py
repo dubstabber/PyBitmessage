@@ -46,6 +46,26 @@ def get_test_app():
     return app
 
 
+def ensure_sql_thread(timeout=30):
+    """Start the real SQL thread unless a daemon already did.
+
+    Several foldertree/account overrides call ``sqlQuery`` (which asserts
+    ``sql_available``), so widgets carrying an address cannot be built at
+    all without it. Under ``bitmessagemain.py -t`` the daemon's thread is
+    already up and this is a no-op; under pytest it runs against the
+    sandboxed ``BITMESSAGE_HOME`` from conftest. No network thread is
+    started either way.
+    """
+    import helper_sql
+    if helper_sql.sql_available:
+        return True
+    from class_sqlThread import sqlThread
+    thread = sqlThread()
+    thread.daemon = True
+    thread.start()
+    return helper_sql.sql_ready.wait(timeout)
+
+
 def require_daemon_thread(name):
     """Skip the calling test unless daemon thread *name* is running.
 

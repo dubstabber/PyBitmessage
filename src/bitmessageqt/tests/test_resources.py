@@ -71,6 +71,56 @@ def loaded_forms():
     return sorted(found)
 
 
+def _docstring_ids(tree):
+    """ids of the Constant nodes that are docstrings, not real values"""
+    found = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, (
+                ast.Module, ast.ClassDef,
+                ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        body = getattr(node, 'body', None)
+        if (body and isinstance(body[0], ast.Expr)
+                and isinstance(body[0].value, ast.Constant)
+                and isinstance(body[0].value.value, str)):
+            found.add(id(body[0].value))
+    return found
+
+
+def referenced_resources():
+    """Every ``newPrefix:`` path the shipped code and forms actually use.
+
+    Derived rather than listed: a hand-kept inventory silently stops
+    covering whatever gets added after it was written, and the failure
+    mode here (a null pixmap) is invisible.
+
+    Docstrings are skipped -- widgets.py documents the scheme with an
+    illustrative ``newPrefix:images/foo.png`` that is not a real file.
+    Directory prefixes are skipped too: ``__init__.py`` composes the tray
+    icon path as ``"newPrefix:images/" + iconFileName`` at runtime, so
+    only the base is visible statically (see
+    :meth:`TestResourcePrefix.test_runtime_composed_icon_base_resolves`).
+    """
+    pattern = re.compile(r'newPrefix:[A-Za-z0-9_./-]+')
+    found = set()
+    for name in os.listdir(PACKAGE_DIR):
+        if not name.endswith('.py'):
+            continue
+        path = os.path.join(PACKAGE_DIR, name)
+        with open(path) as src:
+            tree = ast.parse(src.read(), filename=path)
+        docstrings = _docstring_ids(tree)
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Constant)
+                    and isinstance(node.value, str)
+                    and id(node) not in docstrings):
+                found.update(pattern.findall(node.value))
+    for name in loaded_forms():
+        with open(os.path.join(PACKAGE_DIR, name)) as src:
+            found.update(pattern.findall(src.read()))
+    return sorted(path for path in found if not path.endswith('/'))
+
+
 #: Icons referenced from the .ui files and from __init__.py.
 ICONS = (
     'can-icon-16px.png',
@@ -137,6 +187,40 @@ class TestResourcePrefix(unittest.TestCase):
             if not os.path.isfile(os.path.join(images, name))
         ]
         self.assertEqual(missing, [])
+
+    def test_every_referenced_resource_resolves(self):
+        """The self-maintaining version of the icon check.
+
+        Scans the .py files and the loaded forms for newPrefix: paths
+        instead of trusting the list above, so an icon added later is
+        covered without anyone remembering to update this file.
+        """
+        referenced = referenced_resources()
+        self.assertGreater(len(referenced), len(ICONS) // 2, referenced)
+        broken = [
+            path for path in referenced
+            if QtGui.QPixmap(path).isNull()
+        ]
+        self.assertEqual(broken, [], '\n'.join(broken))
+
+    def test_runtime_composed_tray_icons_resolve(self):
+        """__init__.py builds the tray icon path by concatenation.
+
+        ``calcTrayIcon`` does ``QPixmap("newPrefix:images/" +
+        iconFileName)``, which no static scan can follow. The names come
+        from ``setTrayIconFile("can-icon-24px-%s.png" % color)`` with
+        ``color`` restricted to red/yellow/green at __init__.py:1773,
+        plus the literal red used at startup. A null pixmap here is an
+        invisible tray icon -- and it is drawn on, so it would also make
+        the unread-count badge vanish.
+        """
+        names = ['can-icon-24px-%s.png' % color
+                 for color in ('red', 'yellow', 'green')]
+        broken = [
+            name for name in names
+            if QtGui.QPixmap('newPrefix:images/' + name).isNull()
+        ]
+        self.assertEqual(broken, [], '\n'.join(broken))
 
     def test_unresolvable_path_is_null(self):
         """The negative control -- otherwise the checks above are vacuous"""

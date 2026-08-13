@@ -50,11 +50,17 @@ class TestMessageListTimeWidget(unittest.TestCase):
         self.assertEqual(stored, SAMPLE_MSGID)
 
     def test_msgid_is_not_stringified(self):
-        """str(QByteArray) is the b'...' repr; that must never leak out"""
+        """str(QByteArray) is the b'...' repr; that must never leak out.
+
+        Compared against the exact value the bug produced, so this fails
+        with a readable diff rather than an incidental TypeError.
+        """
         item = foldertree.MessageList_TimeWidget(
             'label', False, 1600000000, SAMPLE_MSGID)
         stored = item.data(QtCore.Qt.ItemDataRole.UserRole)
-        self.assertNotIn(b"b'", stored[:2])
+        bugged = str(QtCore.QByteArray(SAMPLE_MSGID))
+        self.assertNotIsInstance(stored, str)
+        self.assertNotEqual(stored, bugged)
         self.assertEqual(len(stored), len(SAMPLE_MSGID))
 
     def test_default_msgid_is_empty_bytes(self):

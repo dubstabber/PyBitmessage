@@ -36,6 +36,8 @@ TEST_MODULES = (
     'test_foldertree',
     'test_uisignaler',
     'test_startup',
+    'test_networkstatus',
+    'test_excepthook_guard',
     'main',
     'addressbook',
     'settings',

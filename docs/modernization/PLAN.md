@@ -362,10 +362,12 @@ real time — Tor bootstrap alone is 30–60 s per node.
   `bitmessageqt.tests` inside a `try/except ImportError`. That line is untouched
   by the GUI port, but it was *dead* while PyQt4 was uninstallable; adding the
   `qt` extra switched it on, so `bitmessagemain.py -t` now imports PyQt6 and the
-  whole GUI package. It is still not a daemon-path violation (`test_core.run()`
-  only runs under `state.testmode`, and no `QApplication` is created), but **`-t`
-  can no longer be cited as evidence that the daemon loads no Qt — only `-f`
-  proves that.**
+  whole GUI package. It is still not a daemon-path violation (`test_core.run()` only runs under
+  `state.testmode`), but a `QApplication` **is** created — `bitmessageqt.tests.main.TestApp`
+  — so **`-t` can no longer be cited as evidence that the daemon loads no Qt;
+  only `-f` proves that.** (An earlier version of this entry claimed no
+  `QApplication` is created. The adversarial review disproved it by polling
+  `QApplication.instance()` from inside a real `-t` process.)
 - **Python's `.pyc` here is timestamp-based with 1-second mtime resolution.** A
   mutate → test → restore cycle that rewrites a file twice within one second,
   restoring a *same-size* file, keeps executing **stale bytecode**. This cost an

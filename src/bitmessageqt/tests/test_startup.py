@@ -19,20 +19,7 @@ import unittest
 
 from PyQt6 import QtCore, QtWidgets  # pylint: disable=import-error
 
-import helper_sql
-
-from .main import get_test_app
-
-
-def ensure_sql_thread(timeout=30):
-    """Start the real SQL thread unless a daemon already did"""
-    if helper_sql.sql_available:
-        return True
-    from class_sqlThread import sqlThread
-    thread = sqlThread()
-    thread.daemon = True
-    thread.start()
-    return helper_sql.sql_ready.wait(timeout)
+from .main import ensure_sql_thread, get_test_app
 
 
 class TestStartup(unittest.TestCase):

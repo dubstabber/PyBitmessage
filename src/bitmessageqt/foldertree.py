@@ -5,8 +5,13 @@ Folder tree and messagelist widgets definitions.
 # pylint: disable=attribute-defined-outside-init
 
 # html.escape replaces cgi.escape, removed in Python 3.13. It defaults to
-# quote=True where cgi.escape defaulted to quote=False; escaping quotes as
-# well is strictly safer for the tooltip this feeds.
+# quote=True where cgi.escape defaulted to quote=False, so it must be
+# called with quote=False to preserve behaviour: the result is element
+# *text* in a tooltip, not an attribute value, so escaping quotes buys no
+# safety -- and Qt only switches a tooltip to rich text when it sees '<',
+# so a subject like Re: "report" stays plain text and renders the literal
+# &quot;. (The foundation commit claimed quote=True was "strictly safer";
+# it is not, it is just visible mojibake.)
 from html import escape
 
 from PyQt6 import QtCore, QtGui, QtWidgets  # pylint: disable=import-error
@@ -451,7 +456,7 @@ class MessageList_SubjectWidget(BMTableWidgetItem):
         if role == QtCore.Qt.ItemDataRole.UserRole:
             return self.subject
         if role == QtCore.Qt.ItemDataRole.ToolTipRole:
-            return escape(_text(self.subject))
+            return escape(_text(self.subject), quote=False)
         return super(MessageList_SubjectWidget, self).data(role)
 
     # label (or address) alphabetically, disabled at the end
