@@ -300,7 +300,7 @@ real time — Tor bootstrap alone is 30–60 s per node.
 
 | Item | Why deferred |
 |---|---|
-| PyQt4 → Qt6 GUI port (34 files) | Independent track, weeks of work, never blocks the daemon. Best candidate for a parallel agent team (clean per-dialog file ownership + one shared Qt-idiom contract). |
+| PyQt4 → Qt6 GUI port (`src/bitmessageqt`, 25 `.py` + 17 `.ui`) | Independent track, weeks of work, never blocks the daemon. It is a **dual port** — PyQt4→PyQt6 *and* Python 2→3 (the package was excluded from the Phase 4.2 cleanup, so `unicode()`/`cgi`/`Queue` etc. remain). Planned for a parallel agent team in [gui-port-plan.md](gui-port-plan.md) (ownership, the Qt-idiom + UISignaler contracts, validation); drive it with `/build-with-agent-team`. |
 | `.readthedocs.yml` + `docs/requirements.txt` | Still py2.7/py2-era Sphinx pins. Docs build is out of the daemon's critical path. |
 | `packages/` (AppImage, snap, winebuild), `.buildbot/` | Describe py2 builds; only matters when we ship binaries again. |
 | Kivy/Android stack | Its pins (kivy 2.1, Pillow 9.4, pydantic 1.10) support nothing above 3.10; excluded from the main lock by design. |
