@@ -17,13 +17,16 @@
 
 **In scope:** `src/bitmessageqt/**`, `src/tr.py`, `src/qidenticon.py`,
 `src/depends.py` (PyQt version probe), `src/plugins/menu_qrcode.py`,
-`src/build_osx.py`, `src/bitmessageqt/tests/**`, `src/tests/test_identicon.py`,
+`src/bitmessageqt/tests/**`, `src/tests/core.py`, `src/tests/test_identicon.py`,
 `tests/regression/test_checkdeps.py`, and the `qt` extra in `pyproject.toml`.
 
 *(Corrected 2026-08-13: the identicon test is `src/tests/test_identicon.py`, in
 the project's original suite — not `tests/test_identicon.py`. `tests/pytest.ini`
 sets `testpaths = regression`, so `uv run pytest tests/` never collected it and
-its `from PyQt5 import …` has been dead-skipped rather than green.)*
+its `from PyQt5 import …` has been dead-skipped rather than green.
+`src/build_osx.py` left this scope entirely: it moved to
+`packages/unmaintained/osxpackage/`. `src/tests/core.py` joined it — making
+`bitmessageqt.tests` importable turned a dead Xvfb branch there live.)*
 
 **Out of scope — do not edit:** every daemon module (`api.py`, `protocol.py`,
 `class_*.py`, `network/`, `pyelliptic/`, `helper_*.py`, `queues.py`, `state.py`,

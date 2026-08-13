@@ -13,6 +13,7 @@ import string
 import sys
 import threading
 import time
+import traceback
 import unittest
 
 import protocol
@@ -439,9 +440,18 @@ def run():
         qt_tests = loader.loadTestsFromModule(bitmessageqt.tests)
         suite.addTests(qt_tests)
 
-    def keep_exc(ex_cls, exc, tb):  # pylint: disable=unused-argument
-        """Own exception hook for test cases"""
+    def keep_exc(ex_cls, exc, tb):
+        """Own exception hook for test cases
+
+        Records the exception for the tests that inspect ``excQueue``,
+        *and* prints it. Recording alone made an unhandled exception in
+        this runner completely invisible: the main thread died with no
+        output while the daemon's non-daemon threads kept the process
+        alive, so `-t` became an immortal, silent process. Three people
+        spent an hour blaming the network for a one-line FileNotFoundError.
+        """
         excQueue.put(('tests', exc))
+        traceback.print_exception(ex_cls, exc, tb)
 
     sys.excepthook = keep_exc
 
