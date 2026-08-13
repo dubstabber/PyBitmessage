@@ -47,6 +47,25 @@ class TLSDispatcher(AdvancedDispatcher):
 
     def state_tls_init(self):
         """Prepare sockets for TLS handshake"""
+        # Everything still queued at this point -- the verack, and for an
+        # inbound connection our own version too -- belongs to the
+        # *cleartext* part of the handshake and has to reach the peer
+        # before the socket is wrapped.
+        #
+        # It also *must* leave before the wrap on Python 3:
+        # SSLContext.wrap_socket() detaches the socket object it is given,
+        # so self.socket.fileno() becomes -1 and the raw send that asyncore
+        # would use to flush the buffer raises EBADF. EBADF is in this
+        # asyncore fork's _DISCONNECTED set, so it is swallowed as a normal
+        # disconnect: the connection died with no close_reason and the
+        # verack never sent, which is why no outbound NODE_SSL connection
+        # reached connection_fully_established. The Python 2 module-level
+        # wrapper left the original socket usable, which is why the
+        # ordering never mattered before.
+        #
+        # handle_write re-drives the state machine once the buffer drains.
+        if self.write_buf:
+            return False
         self.isSSL = True
         self.tlsStarted = True
         # Once the connection has been established, it's safe to wrap the
@@ -158,6 +177,13 @@ class TLSDispatcher(AdvancedDispatcher):
                 self.tls_handshake()
             else:
                 AdvancedDispatcher.handle_write(self)
+                # state_tls_init defers the wrap until the cleartext
+                # buffer has drained. Nothing else would notice that it
+                # just did: the poller only re-reads the connection state
+                # when it next wakes, which costs a full poll timeout per
+                # step and let peers hang up mid-handshake.
+                if self.state == "tls_init" and not self.write_buf:
+                    receiveDataQueue.put(self.destination)
         except AttributeError:
             AdvancedDispatcher.handle_write(self)
         except ssl.SSLError as err:

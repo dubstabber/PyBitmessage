@@ -19,7 +19,7 @@ import threading
 
 import pytest
 
-from network.tls import sslProtocolCiphers
+from network.tls import sslProtocolCiphers, TLSDispatcher
 
 pytestmark = pytest.mark.network
 
@@ -101,3 +101,103 @@ def test_no_dead_wrap_socket_branch():
     source = inspect.getsource(tls_mod)
     assert "ssl.wrap_socket" not in source
     assert "PROTOCOL_SSLv23" not in source
+
+
+# --- The write buffer must be flushed *before* the socket is wrapped ---------
+#
+# On Python 2 ``ssl.wrap_socket`` left the original socket usable, so
+# ``state_tls_init`` could wrap while the cleartext verack was still sitting in
+# ``write_buf`` and let asyncore flush it afterwards through ``self.socket``.
+#
+# On Python 3 ``SSLContext.wrap_socket`` *detaches* the socket it is handed:
+# ``self.socket.fileno()`` becomes -1 and every later raw send/recv raises
+# ``EBADF``. ``EBADF`` is in this asyncore fork's ``_DISCONNECTED`` set, so the
+# error is swallowed and the connection is closed with no ``close_reason`` --
+# the verack is never sent, the peer times out, and NO outbound NODE_SSL
+# connection ever reaches ``connection_fully_established``.
+
+
+def test_wrap_socket_detaches_the_original_socket():
+    """Characterize the Python 3 semantic that makes the ordering matter."""
+    import errno
+
+    import network.asyncore_pollchoose as asyncore
+
+    left, right = socket.socketpair()
+    try:
+        assert left.fileno() != -1
+        wrapped = _context(server_side=False).wrap_socket(
+            left, server_side=False, do_handshake_on_connect=False)
+        # The raw socket object has been detached; the fd now belongs to the
+        # SSL socket.
+        assert left.fileno() == -1
+        assert wrapped.fileno() != -1
+
+        with pytest.raises(OSError) as excinfo:
+            left.send(b"verack")
+        assert excinfo.value.errno == errno.EBADF
+        # ... and asyncore treats that as a clean disconnect, which is why the
+        # failure was silent.
+        assert errno.EBADF in asyncore._DISCONNECTED
+    finally:
+        left.close()
+        right.close()
+
+
+class _FakeTLSConnection(TLSDispatcher):
+    """Minimal stand-in exposing just what ``state_tls_init`` touches."""
+
+    def __init__(self, sock, server_side=False):
+        TLSDispatcher.__init__(self, sock=sock, server_side=server_side)
+        self.socket = sock
+        self.read_buf = bytearray()
+        self.write_buf = bytearray()
+        self.expectBytes = 0
+        self.fullyEstablished = False
+        self.state = "tls_init"
+
+    def set_state(self, state_str, length=0, expectBytes=0):
+        self.state = state_str
+        self.expectBytes = expectBytes
+
+
+def test_state_tls_init_defers_wrapping_until_write_buffer_is_flushed():
+    """With a pending verack, state_tls_init must not wrap the socket yet."""
+    left, right = socket.socketpair()
+    conn = _FakeTLSConnection(left)
+    try:
+        conn.write_buf.extend(b"\x00" * 24)  # an unflushed verack
+
+        assert conn.state_tls_init() is False
+        # Nothing was wrapped, so the raw socket is still usable and asyncore
+        # can still flush the verack in the clear.
+        assert conn.sslSocket is None
+        assert conn.tlsStarted is False
+        assert left.fileno() != -1
+        assert conn.state == "tls_init"
+        left.send(b"still usable")
+
+        # Once the buffer drains, the upgrade proceeds.
+        del conn.write_buf[:]
+        assert conn.state_tls_init() is False
+        assert conn.sslSocket is not None
+        assert conn.tlsStarted is True
+        assert conn.state == "tls_handshake"
+    finally:
+        left.close()
+        right.close()
+
+
+def test_socket_is_never_wrapped_with_data_still_buffered():
+    """The invariant that keeps raw I/O off a detached socket."""
+    left, right = socket.socketpair()
+    conn = _FakeTLSConnection(left)
+    try:
+        conn.write_buf.extend(b"pending")
+        conn.state_tls_init()
+        # If it wrapped here, write_buf would be flushed through a detached
+        # socket and silently dropped.
+        assert not (conn.tlsStarted and conn.write_buf)
+    finally:
+        left.close()
+        right.close()
