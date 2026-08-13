@@ -84,6 +84,88 @@ def test_exit_leaves_the_loop_even_when_a_window_ignores_close(qapp):
     assert rc == 0
 
 
+class _FakeForm(object):
+    """Just the attributes MyForm.closeEvent actually touches."""
+
+    def __init__(self, quit_accepted):
+        self.quitAccepted = quit_accepted
+        self.wait = True
+        self.quit_calls = 0
+        self.hide_calls = 0
+
+    def quit(self):
+        self.quit_calls += 1
+
+    def appIndicatorHide(self):
+        self.hide_calls += 1
+
+
+def test_close_during_shutdown_does_not_re_enter_quit(qapp, monkeypatch):
+    """quit() calls self.close(); that must not run the shutdown again.
+
+    quit()'s own re-entry guard is ``quitAccepted and not self.wait``, so
+    answering "yes, wait for synchronisation" (which sets self.wait)
+    lets closeEvent -> quit() straight back in. The second pass calls
+    doCleanShutdown() again, which resets state.shutdown to 1 and then
+    waits forever for an objectProcessor that exited on the first pass.
+    Observed as a real hang with the stack
+    quit -> closeEvent -> quit -> doCleanShutdown.
+    """
+    from PyQt6 import QtGui  # pylint: disable=import-error
+
+    from bitmessageqt import MyForm
+    import bitmessageqt
+
+    monkeypatch.setattr(
+        bitmessageqt.config, 'safeGetBoolean',
+        lambda *a, **k: False)  # trayonclose off: the path that quits
+
+    form = _FakeForm(quit_accepted=True)
+    event = QtGui.QCloseEvent()
+    MyForm.closeEvent(form, event)
+
+    assert form.quit_calls == 0, (
+        'closeEvent re-entered quit() during shutdown; that runs'
+        ' doCleanShutdown() a second time and hangs')
+    assert event.isAccepted()
+
+
+def test_close_before_shutdown_still_quits(qapp, monkeypatch):
+    """The normal path is unchanged: closing the window shuts down."""
+    from PyQt6 import QtGui  # pylint: disable=import-error
+
+    from bitmessageqt import MyForm
+    import bitmessageqt
+
+    monkeypatch.setattr(
+        bitmessageqt.config, 'safeGetBoolean', lambda *a, **k: False)
+
+    form = _FakeForm(quit_accepted=False)
+    event = QtGui.QCloseEvent()
+    MyForm.closeEvent(form, event)
+
+    assert form.quit_calls == 1
+    assert not event.isAccepted()
+
+
+def test_close_before_shutdown_with_trayonclose_hides(qapp, monkeypatch):
+    """And 'minimise to tray' still wins over quitting."""
+    from PyQt6 import QtGui  # pylint: disable=import-error
+
+    from bitmessageqt import MyForm
+    import bitmessageqt
+
+    monkeypatch.setattr(
+        bitmessageqt.config, 'safeGetBoolean', lambda *a, **k: True)
+
+    form = _FakeForm(quit_accepted=False)
+    event = QtGui.QCloseEvent()
+    MyForm.closeEvent(form, event)
+
+    assert form.quit_calls == 0
+    assert form.hide_calls == 1
+
+
 def test_myform_quit_leaves_the_event_loop_unconditionally():
     """The shutdown must not be cancellable by a closeEvent.
 

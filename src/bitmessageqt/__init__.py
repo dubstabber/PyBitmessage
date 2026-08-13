@@ -2942,6 +2942,16 @@ class MyForm(settingsmixin.SMainWindow):
 
     def closeEvent(self, event):
         """window close event"""
+        if self.quitAccepted:
+            # We are already shutting down and quit() is closing us on its
+            # way out. Going back into quit() from here would run
+            # doCleanShutdown() a second time, which resets state.shutdown
+            # to 1 and then waits forever for an objectProcessor that
+            # exited on the first pass. quit()'s own guard does not stop
+            # this: it lets self.wait through, and self.wait is exactly
+            # what answering "yes, wait for synchronisation" sets.
+            event.accept()
+            return
         event.ignore()
         trayonclose = config.safeGetBoolean(
             'bitmessagesettings', 'trayonclose')
