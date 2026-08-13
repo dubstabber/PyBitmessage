@@ -808,10 +808,19 @@ interpreter:
 | same, with any `sys.excepthook` installed | 0 — fully suppressed |
 | same, with the shipped `debug.py` hook | 0, logs CRITICAL |
 
-`debug.py:68` sets `sys.excepthook = log_uncaught_exceptions` at import, and
-`bitmessageqt/__init__.py:26` does `from debug import logger`. **Importing a
-submodule directly does not install it** (verified: `sys.excepthook` is unchanged
-after `from bitmessageqt import foldertree`).
+`debug.py` sets `sys.excepthook = log_uncaught_exceptions` when it configures
+logging. **Whether you get it depends on how the module was imported** — measured
+both ways:
+
+| import path | `sys.excepthook` | state |
+|---|---|---|
+| real `from bitmessageqt import foldertree` (runs the package `__init__`) | `log_uncaught_exceptions` | **swallowed** — the worse one |
+| `tools/qtcheck.py`'s **stubbed** package (skips `__init__`) | unchanged | **abort**, exit 134 |
+
+So a pytest run that imports the package normally is in the *swallow* state: an
+exception inside a Qt virtual is logged and the widget silently misbehaves. An
+earlier version of this table claimed submodule imports never install the hook;
+that is only true of the stubbed path.
 
 Consequences, in both directions:
 
