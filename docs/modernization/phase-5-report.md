@@ -21,7 +21,7 @@ The desktop app runs again on **PyQt6 6.11 / Qt 6.11 / Python 3.14**.
 | GUI suite `pytest src/bitmessageqt/tests/` | **79 passed** |
 | `flake8 src` / `pycodestyle src` / `bandit` | clean — **now gating `bitmessageqt` and `plugins`** |
 | daemon `-f` + SIGTERM | clean shutdown |
-| `bitmessagemain.py -t` | runs again: **106 tests, all 88 GUI tests passing** (3 pre-existing core failures, see backlog) |
+| `bitmessagemain.py -t` | runs again: **106 tests, all 88 GUI tests passing** (3 core failures, proven pre-existing against `d21abde`) |
 | GUI offscreen boot | 6 tabs, `BMStatusBar`, non-null window icon, signal round-trip |
 
 The offscreen boot confirms two things that were genuinely at risk: the promoted
