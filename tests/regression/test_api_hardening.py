@@ -264,13 +264,34 @@ def test_daemon_mode_creates_private_files(tmp_path):
             assert not mode & (stat.S_IRWXG | stat.S_IRWXO), (
                 '%s is group/world accessible: %o' % (name, mode))
     finally:
+        # A detached `-d -t` daemon does not reliably answer SIGTERM: two
+        # of these were observed still alive 19 minutes after one, and
+        # only SIGKILL ended them. The old cleanup sent SIGTERM, slept 5s
+        # and assumed, so every run of the slow suite leaked a daemon --
+        # enough of them that the bootstrap servers start answering
+        # "Too many connections from your IP" and `bitmessagemain.py -t`
+        # can no longer complete on this host. Escalate and verify.
+        import signal
+        import time
         try:
-            import signal
-            import time
-            os.kill(int(lock.read_text().strip()), signal.SIGTERM)
-            time.sleep(5)
-        except Exception:  # noqa
-            pass
+            pid = int(lock.read_text().strip())
+        except Exception:  # noqa  (no lock file: nothing to clean up)
+            pid = None
+        if pid:
+            for sig, grace in ((signal.SIGTERM, 10), (signal.SIGKILL, 3)):
+                try:
+                    os.kill(pid, sig)
+                except OSError:
+                    break  # already gone
+                for _ in range(grace * 2):
+                    time.sleep(0.5)
+                    try:
+                        os.kill(pid, 0)
+                    except OSError:
+                        break
+                else:
+                    continue
+                break
 
 
 # --------------------------------------------------------------------------- #
