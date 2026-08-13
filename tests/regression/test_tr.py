@@ -64,6 +64,66 @@ def test_translate_daemon_mode_placeholder_text():
 # --- the Qt branch: a str you can still call .arg() on ------------------
 
 @pytest.mark.skipif(not HAVE_PYQT, reason="needs the 'qt' extra")
+def test_translate_gui_mode_actually_consults_qt(monkeypatch):
+    """The GUI branch must look the string up, not hand back the source.
+
+    Every other test here runs with no translator installed, where
+    ``QCoreApplication.translate`` is the identity function -- so they
+    cannot tell "we consulted Qt" from "we returned the English source".
+    A mutation run proved it: replacing the whole ``translate`` call with
+    plain ``text`` left all of them green, which means the application
+    could ship permanently untranslated in all 17 shipped locales and
+    this suite would not notice.
+
+    Installing a real catalog is the only thing that pins it.
+    """
+    import os
+    from PyQt6 import QtCore, QtWidgets  # pylint: disable=import-error
+
+    catalog = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__)))),
+        'src', 'translations', 'bitmessage_de.qm')
+    if not os.path.isfile(catalog):
+        pytest.skip('shipped de catalog not present')
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    translator = QtCore.QTranslator()
+    assert translator.load(catalog), catalog
+    assert app.installTranslator(translator)
+    try:
+        monkeypatch.setattr(state, "enableGUI", True)
+        assert tr._translate("MainWindow", "Send") == "Senden"
+        assert tr._translate("MainWindow", "Subject:") == "Betreff:"
+        # and it is still the .arg()-capable subclass, not a bare str
+        assert hasattr(tr._translate("MainWindow", "Send"), "arg")
+    finally:
+        app.removeTranslator(translator)
+
+
+@pytest.mark.skipif(not HAVE_PYQT, reason="needs the 'qt' extra")
+def test_translate_gui_mode_arg_fills_every_occurrence_of_a_marker(
+        monkeypatch):
+    """Qt's arg() replaces *all* occurrences of the lowest marker."""
+    monkeypatch.setattr(state, "enableGUI", True)
+    assert tr._translate("MainWindow", "%1 and %1").arg("X") == "X and X"
+
+
+@pytest.mark.skipif(not HAVE_PYQT, reason="needs the 'qt' extra")
+def test_translate_gui_mode_protected_span_shift_is_exact(monkeypatch):
+    """Spans must shift by replacements that end at or before their start.
+
+    Off-by-one here (``m.end() <= start`` weakened to ``<``) corrupts a
+    later substitution only when three or more markers are in play *and*
+    an earlier value itself contained a marker -- so nothing else in this
+    file catches it.
+    """
+    monkeypatch.setattr(state, "enableGUI", True)
+    result = tr._translate("MainWindow", "%2%1%3").arg("%5").arg("B").arg("C")
+    assert result == "B%5C"
+
+
+@pytest.mark.skipif(not HAVE_PYQT, reason="needs the 'qt' extra")
 def test_translate_gui_mode_returns_a_real_str(monkeypatch):
     """Callers concatenate and format the result; it must be a str."""
     monkeypatch.setattr(state, "enableGUI", True)

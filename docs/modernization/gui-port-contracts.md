@@ -829,6 +829,34 @@ PyQt6 class has a float overload of the same name. That subtraction would hide a
 real `setValue(x / 2)`. **Take the union and triage by hand**, and validate the
 analyser against known-bad inputs before trusting a negative result.
 
+### Mutation testing must clear `__pycache__` between mutants
+
+Python's `.pyc` files here are **timestamp-based** (flags = 0) and mtime is stored
+at **1-second resolution**. A mutate → test → restore cycle rewrites the source
+twice within the same second, and if the restored file is the **same size** as the
+original, CPython considers the cache valid and **keeps executing the stale
+bytecode**. Reproduced directly: edit a module in place, re-import in a fresh
+interpreter, still get the old value.
+
+This produced a genuinely confusing hour. The lead's `qidenticon` golden PNGs were
+generated from stale bytecode; `import qidenticon` and `exec(open(...).read())`
+disagreed by 64% of pixels *on identical source*, because only the import path was
+stale. The differential pen test looked vacuous when it was not, and a "0 pixels
+differ" parity check that seemed to confirm the fix was measuring the pre-fix
+module.
+
+**Rules:**
+
+```bash
+find . -name '__pycache__' -type d -not -path './.venv/*' -exec rm -rf {} +
+```
+
+between every mutant, or set `PYTHONDONTWRITEBYTECODE=1` for the whole run.
+A mutation result — killed *or* survived — obtained without this is unreliable in
+**both** directions. Golden artefacts (reference images, recorded fixtures) must be
+generated with the cache cleared, and regenerated any time the loading path is in
+doubt.
+
 ### A zero result needs a denominator
 
 Four separate checks in this port reported clean while measuring nothing:

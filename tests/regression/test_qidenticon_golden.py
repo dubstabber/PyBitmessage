@@ -18,6 +18,7 @@ the pixels of every identicon.
 These vectors pin the rendering against that whole class of drift.
 """
 import hashlib
+import os
 
 import pytest
 
@@ -50,15 +51,83 @@ def _digest(pixmap):
 REFERENCE_CODE = 0x3fd4bf901b9d4ea1394f0fb358725b28
 OTHER_CODE = 0x0123456789abcdef0123456789abcdef
 
-# Deliberately no hard-coded pixel hash: it would pin this environment's Qt
-# build rather than the property that matters. The guard below is
-# differential -- it renders the same function both ways and requires them
-# to disagree -- which survives a Qt upgrade and still fails loudly if the
-# pen is "corrected".
+DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "data", "qidenticon")
+
+#: name -> (code, size, twoColor). Reference PNGs live in DATA_DIR and were
+#: generated from the Qt4-equivalent pen. Regenerate with:
+#:
+#:   QT_QPA_PLATFORM=offscreen uv run python -c "
+#:   import sys; sys.path.insert(0, 'src')
+#:   from PyQt6 import QtWidgets; QtWidgets.QApplication([])
+#:   import qidenticon
+#:   qidenticon.render_identicon(CODE, SIZE, TWO, 255, 0).save(PATH, 'PNG')"
+#:
+#: ...and say in the commit message why the rendering legitimately changed.
+CASES = {
+    "ref48": (REFERENCE_CODE, 48, False),
+    "ref48two": (REFERENCE_CODE, 48, True),
+    "ref16": (REFERENCE_CODE, 16, False),
+    "alt48": (OTHER_CODE, 48, False),
+}
+
+#: Identicons are flat-filled polygons with no text, so a correct render is
+#: pixel-exact on any Qt build. The tolerance exists only to absorb a
+#: hypothetical antialiasing tweak -- it is far below the 20-40% that any
+#: real geometry or colour regression produces.
+TOLERANCE = 0.01
+
+
+def _fraction_differing(rendered, reference_path):
+    """Fraction of pixels that differ from the checked-in reference."""
+    from PyQt6 import QtGui  # pylint: disable=import-error
+    reference = QtGui.QImage(reference_path)
+    assert not reference.isNull(), reference_path
+    image = rendered.toImage().convertToFormat(reference.format())
+    assert (image.width(), image.height()) \
+        == (reference.width(), reference.height()), "size changed"
+    differing = sum(
+        1
+        for y in range(image.height())
+        for x in range(image.width())
+        if image.pixel(x, y) != reference.pixel(x, y)
+    )
+    return differing / float(image.width() * image.height())
+
+
+@pytest.mark.parametrize("name", sorted(CASES))
+def test_identicon_matches_its_golden_reference(qt_app, name):
+    """The actual parity guard: pixels must match the checked-in render.
+
+    An earlier version of this file deliberately shipped *no* pixel
+    reference, reasoning that a hash would pin this environment's Qt build.
+    A mutation run demolished that: eight of nine mutants survived,
+    including five that repaint 20-40% of every avatar -- ignoring the
+    ``invert`` flag, reversing the rotation order, rotating the corner or
+    side patch positions, and shifting the background fill. The file was
+    named "golden vectors" and contained no golden vector.
+
+    A reference image with a tolerance keeps the Qt-portability property
+    the old reasoning was actually after, while still failing on any real
+    rendering change.
+    """
+    import qidenticon
+    code, size, two_colour = CASES[name]
+    rendered = qidenticon.render_identicon(code, size, two_colour, 255, 0)
+    fraction = _fraction_differing(
+        rendered, os.path.join(DATA_DIR, name + ".png"))
+    assert fraction <= TOLERANCE, (
+        "%s: %.1f%% of pixels differ from the golden reference "
+        "(tolerance %.1f%%)" % (name, fraction * 100, TOLERANCE * 100))
 
 
 def test_reference_identicon_is_stable(qt_app):
-    """Same code, same parameters -> byte-identical pixels, every time."""
+    """Same code, same parameters -> byte-identical pixels, every time.
+
+    Weak on its own -- it passes for any deterministic renderer, including
+    a wrong one -- so it only means anything alongside the golden
+    comparison above.
+    """
     import qidenticon
     first = _digest(qidenticon.render_identicon(REFERENCE_CODE, 48, False, 255, 0))
     second = _digest(qidenticon.render_identicon(REFERENCE_CODE, 48, False, 255, 0))
