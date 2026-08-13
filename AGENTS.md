@@ -45,7 +45,8 @@ uv run bandit -r -q -s B101,B411,B413,B608 \
   -x '*/bitmessagecurses/*,*/bitmessageqt/*,*/tests/*' src   # blocking
 uv run pylint --exit-zero src               # advisory
 
-uv run python src/bitmessagemain.py -t      # boot, self-test, clean exit 0
+BITMESSAGE_HOME=$(mktemp -d)/ uv run python src/bitmessagemain.py -t   # boot + self-test
+#   ^ ALWAYS sandbox it: -t has no sandbox and its suite is destructive to a real profile
 uv run python src/bitmessagemain.py -f      # foreground daemon (SIGTERM stops it)
 uv run python checkdeps.py                  # dependency + C++ toolchain check
 uv build                                    # sdist + wheel (compiles bitmsghash)

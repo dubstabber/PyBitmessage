@@ -314,6 +314,7 @@ real time — Tor bootstrap alone is 30–60 s per node.
 
 | Item | Why deferred |
 |---|---|
+| **`-t` has no sandbox and writes to the user's real profile** | `bitmessagemain.py -t` uses whatever `BITMESSAGE_HOME` points at, so the documented smoke-test command runs the self-test suite against a real profile: it writes `keys.dat`, `messages.dat` and `debug.log` there, and its knownnodes tests were destroying the peer cache until `3a8abef` added a snapshot/restore. A real user hit this — an emptied `knownnodes.dat` left their node with nothing to dial and no explanation. The narrow damage is fixed; the design question is not. `-t` should probably force its own throwaway `BITMESSAGE_HOME`, which is a deliberate decision about the self-test's contract rather than a patch. **Until then, always run it as `BITMESSAGE_HOME=$(mktemp -d)/ uv run python src/bitmessagemain.py -t`.** |
 | **No automated test for either portable-mode branch** (`settings.py:628-680`) | This code has now broken **twice**, both times silently, and it moves the user's data: first a py2 `open(..., 'wb')` into `configparser.write()` (a hard `TypeError`, dead until the PyQt6 port made `settings.py` importable), then the fix for it deleted the config it had just written by repointing `state.appdata` before the `os.remove` calls. Both are fixed and the second is verified end-to-end by a standalone harness (`scratchpad/portable-mode-harness.py`) with a broken-version control — but three attempts to land that harness as a suite test failed for reasons unrelated to the bug (no `QApplication`, then the shared `qapp` fixture not being a `BitmessageQtApplication`), and a test that is red for the wrong reason is worse than a documented gap. It needs a fixture that supplies a real `BitmessageQtApplication` and redirects both `paths.lookupExeFolder()` and `state.appdata`. |
 | Three `tests.core.TestCore` failures under `-t` | `test_version` (the daemon binds a random port; the test expects 8444), `test_knownnodes_pickle`, `test_insert_method_msgid`. **Confirmed pre-existing**, not inferred: run against a `git worktree` at pre-port `d21abde` they fail with byte-identical assertions (`b'/PyBitmessage:0.6.3.2/' != '/PyBitmessage:0.6.3.2/'`, `1 != 2`). They were unreachable before, because `-t` stalled on a live-network test long before it got to them; Phase 5 unblocked the runner, so they are newly *visible*, not newly broken. `test_version` is a plain Python-3 bytes/str leftover in the in-daemon harness. |
 | `sys.excepthook` is installed by the test runner but not by the app | `src/tests/core.py` sets `keep_exc` for the duration of `-t`, which suppresses the PyQt6 slot-exception `qFatal`/SIGABRT. The shipped app gets a hook from `debug.py:68` — but only because `bitmessageqt/__init__.py` imports it, which is incidental rather than deliberate. A slot bug can therefore pass `-t` under one safety net and behave differently under another. Worth making the app's hook explicit in `bitmessageqt.init()`. |
@@ -359,6 +360,10 @@ real time — Tor bootstrap alone is 30–60 s per node.
 
 ## Traps worth knowing before you debug something for an hour
 
+- **`-t` writes to your real profile.** It honours `BITMESSAGE_HOME` and has no
+  sandbox of its own, so the documented smoke-test command runs a destructive test
+  suite against whatever profile is live. Always set `BITMESSAGE_HOME` to a
+  throwaway directory before running it. See the backlog.
 - **`-t` is no longer Qt-free.** `src/tests/core.py:420` imports
   `bitmessageqt.tests` inside a `try/except ImportError`. That line is untouched
   by the GUI port, but it was *dead* while PyQt4 was uninstallable; adding the
