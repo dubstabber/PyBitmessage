@@ -41,10 +41,7 @@ Returns an instance of :class:`QPixmap` which have generated identicon image.
 """
 
 
-try:
-    from PyQt5 import QtCore, QtGui
-except (ImportError, RuntimeError):
-    from PyQt4 import QtCore, QtGui
+from PyQt6 import QtCore, QtGui
 
 
 class IdenticonRendererBase(object):
@@ -128,11 +125,15 @@ class IdenticonRendererBase(object):
             QtCore.QPointF(size, size), QtCore.QPointF(0., size)]
         rotation = [0, 90, 180, 270]
 
-        nopen = QtGui.QPen(foreColor, QtCore.Qt.NoPen)
-        foreBrush = QtGui.QBrush(foreColor, QtCore.Qt.SolidPattern)
+        # Qt4's unscoped enums let ``QPen(color, Qt.NoPen)`` silently bind
+        # the *width* overload (Qt.NoPen == 0, Qt.SolidPattern == 1); Qt6
+        # rejects it. These are the pens the names always meant, and with
+        # the default penwidth=0 they render identically to the old code.
+        nopen = QtGui.QPen(QtCore.Qt.PenStyle.NoPen)
+        foreBrush = QtGui.QBrush(foreColor, QtCore.Qt.BrushStyle.SolidPattern)
         if penwidth > 0:
             pen_color = QtGui.QColor(255, 255, 255)
-            pen = QtGui.QPen(pen_color, QtCore.Qt.SolidPattern)
+            pen = QtGui.QPen(pen_color, penwidth)
             pen.setWidth(penwidth)
 
         painter = QtGui.QPainter()
@@ -152,10 +153,10 @@ class IdenticonRendererBase(object):
         if penwidth > 0:
             # draw the borders
             painter.setPen(pen)
-            painter.drawPolygon(polygon, QtCore.Qt.WindingFill)
+            painter.drawPolygon(polygon, QtCore.Qt.FillRule.WindingFill)
         # draw the fill
         painter.setPen(nopen)
-        painter.drawPolygon(polygon, QtCore.Qt.WindingFill)
+        painter.drawPolygon(polygon, QtCore.Qt.FillRule.WindingFill)
 
         painter.end()
 

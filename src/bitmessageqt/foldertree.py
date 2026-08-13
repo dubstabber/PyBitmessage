@@ -4,15 +4,18 @@ Folder tree and messagelist widgets definitions.
 # pylint: disable=too-many-arguments,bad-super-call
 # pylint: disable=attribute-defined-outside-init
 
-from cgi import escape
+# html.escape replaces cgi.escape, removed in Python 3.13. It defaults to
+# quote=True where cgi.escape defaulted to quote=False; escaping quotes as
+# well is strictly safer for the tooltip this feeds.
+from html import escape
 
-from PyQt4 import QtCore, QtGui  # pylint: disable=import-error
+from PyQt6 import QtCore, QtGui, QtWidgets  # pylint: disable=import-error
 
 from bmconfigparser import config
 from helper_sql import sqlExecute, sqlQuery
-from settingsmixin import SettingsMixin
+from .settingsmixin import SettingsMixin
 from tr import _translate
-from utils import avatarize
+from .utils import avatarize
 
 # for pylupdate
 _translate("MainWindow", "inbox")
@@ -20,7 +23,12 @@ _translate("MainWindow", "new")
 _translate("MainWindow", "sent")
 _translate("MainWindow", "trash")
 
-TimestampRole = QtCore.Qt.UserRole + 1
+TimestampRole = QtCore.Qt.ItemDataRole.UserRole + 1
+
+
+def _text(value):
+    """Message subjects and labels are str; tolerate a stray bytes"""
+    return value.decode('utf-8', 'replace') if isinstance(value, bytes) else value
 
 
 class AccountMixin(object):
@@ -40,24 +48,24 @@ class AccountMixin(object):
             return QtGui.QColor(216, 119, 0)
         elif self.type in [self.MAILINGLIST, self.SUBSCRIPTION]:
             return QtGui.QColor(137, 4, 177)
-        return QtGui.QApplication.palette().text().color()
+        return QtWidgets.QApplication.palette().text().color()
 
     def folderColor(self):
         """QT UI color for a folder"""
         if not self.parent().isEnabled:
             return QtGui.QColor(128, 128, 128)
-        return QtGui.QApplication.palette().text().color()
+        return QtWidgets.QApplication.palette().text().color()
 
     def accountBrush(self):
         """Account brush (for QT UI)"""
         brush = QtGui.QBrush(self.accountColor())
-        brush.setStyle(QtCore.Qt.NoBrush)
+        brush.setStyle(QtCore.Qt.BrushStyle.NoBrush)
         return brush
 
     def folderBrush(self):
         """Folder brush (for QT UI)"""
         brush = QtGui.QBrush(self.folderColor())
-        brush.setStyle(QtCore.Qt.NoBrush)
+        brush.setStyle(QtCore.Qt.BrushStyle.NoBrush)
         return brush
 
     def accountString(self):
@@ -83,7 +91,7 @@ class AccountMixin(object):
         except AttributeError:
             pass
         self.unreadCount = int(cnt)
-        if isinstance(self, QtGui.QTreeWidgetItem):
+        if isinstance(self, QtWidgets.QTreeWidgetItem):
             self.emitDataChanged()
 
     def setEnabled(self, enabled):
@@ -97,15 +105,15 @@ class AccountMixin(object):
             for i in range(self.childCount()):
                 if isinstance(self.child(i), Ui_FolderWidget):
                     self.child(i).setEnabled(enabled)
-        if isinstance(self, QtGui.QTreeWidgetItem):
+        if isinstance(self, QtWidgets.QTreeWidgetItem):
             self.emitDataChanged()
 
     def setType(self):
         """Set account type (QT UI)"""
-        self.setFlags(self.flags() | QtCore.Qt.ItemIsEditable)
+        self.setFlags(self.flags() | QtCore.Qt.ItemFlag.ItemIsEditable)
         if self.address is None:
             self.type = self.ALL
-            self.setFlags(self.flags() & ~QtCore.Qt.ItemIsEditable)
+            self.setFlags(self.flags() & ~QtCore.Qt.ItemFlag.ItemIsEditable)
         elif config.safeGetBoolean(self.address, 'chan'):
             self.type = self.CHAN
         elif config.safeGetBoolean(self.address, 'mailinglist'):
@@ -124,8 +132,7 @@ class AccountMixin(object):
                 AccountMixin.NORMAL,
                 AccountMixin.CHAN, AccountMixin.MAILINGLIST):
             try:
-                retval = unicode(
-                    config.get(self.address, 'label'), 'utf-8')
+                retval = config.get(self.address, 'label')
             except Exception:
                 queryreturn = sqlQuery(
                     '''select label from addressbook where address=?''', self.address)
@@ -136,19 +143,18 @@ class AccountMixin(object):
             if queryreturn != []:
                 for row in queryreturn:
                     retval, = row
-                    retval = unicode(retval, 'utf-8')
+                    retval = _text(retval)
         elif self.address is None or self.type == AccountMixin.ALL:
-            return unicode(
-                str(_translate("MainWindow", "All accounts")), 'utf-8')
+            return _translate("MainWindow", "All accounts")
 
-        return retval or unicode(self.address, 'utf-8')
+        return retval or self.address
 
 
-class BMTreeWidgetItem(QtGui.QTreeWidgetItem, AccountMixin):
+class BMTreeWidgetItem(QtWidgets.QTreeWidgetItem, AccountMixin):
     """A common abstract class for Tree widget item"""
 
     def __init__(self, parent, pos, address, unreadCount):
-        super(QtGui.QTreeWidgetItem, self).__init__()
+        super(QtWidgets.QTreeWidgetItem, self).__init__()
         self.setAddress(address)
         self.setUnreadCount(unreadCount)
         self._setup(parent, pos)
@@ -159,14 +165,14 @@ class BMTreeWidgetItem(QtGui.QTreeWidgetItem, AccountMixin):
     def data(self, column, role):
         """Override internal QT method for returning object data"""
         if column == 0:
-            if role == QtCore.Qt.DisplayRole:
+            if role == QtCore.Qt.ItemDataRole.DisplayRole:
                 return self._getLabel() + self._getAddressBracket(
                     self.unreadCount > 0)
-            elif role == QtCore.Qt.EditRole:
+            elif role == QtCore.Qt.ItemDataRole.EditRole:
                 return self._getLabel()
-            elif role == QtCore.Qt.ToolTipRole:
+            elif role == QtCore.Qt.ItemDataRole.ToolTipRole:
                 return self._getLabel() + self._getAddressBracket(False)
-            elif role == QtCore.Qt.FontRole:
+            elif role == QtCore.Qt.ItemDataRole.FontRole:
                 font = QtGui.QFont()
                 font.setBold(self.unreadCount > 0)
                 return font
@@ -195,7 +201,7 @@ class Ui_FolderWidget(BMTreeWidgetItem):
 
     def data(self, column, role):
         """Override internal QT method for returning object data"""
-        if column == 0 and role == QtCore.Qt.ForegroundRole:
+        if column == 0 and role == QtCore.Qt.ItemDataRole.ForegroundRole:
             return self.folderBrush()
         return super(Ui_FolderWidget, self).data(column, role)
 
@@ -210,13 +216,13 @@ class Ui_FolderWidget(BMTreeWidgetItem):
                 y = self.folderWeight[other.folderName]
             else:
                 y = 99
-            reverse = QtCore.Qt.DescendingOrder == \
+            reverse = QtCore.Qt.SortOrder.DescendingOrder == \
                 self.treeWidget().header().sortIndicatorOrder()
             if x == y:
                 return self.folderName < other.folderName
             return x >= y if reverse else x < y
 
-        return super(QtGui.QTreeWidgetItem, self).__lt__(other)
+        return super(QtWidgets.QTreeWidgetItem, self).__lt__(other)
 
 
 class Ui_AddressWidget(BMTreeWidgetItem, SettingsMixin):
@@ -232,18 +238,12 @@ class Ui_AddressWidget(BMTreeWidgetItem, SettingsMixin):
 
     def _getLabel(self):
         if self.address is None:
-            # pylint: disable=no-member
-            return unicode(_translate("MainWindow",
-                                      "All accounts").toUtf8(),
-                           'utf-8',
-                           'ignore')
+            return _translate("MainWindow", "All accounts")
         else:
             try:
-                return unicode(
-                    config.get(self.address, 'label'),
-                    'utf-8', 'ignore')
+                return config.get(self.address, 'label')
             except:
-                return unicode(self.address, 'utf-8')
+                return self.address
 
     def _getAddressBracket(self, unreadCount=False):
         ret = "" if self.isExpanded() \
@@ -255,30 +255,24 @@ class Ui_AddressWidget(BMTreeWidgetItem, SettingsMixin):
     def data(self, column, role):
         """Override internal QT method for returning object data"""
         if column == 0:
-            if role == QtCore.Qt.DecorationRole:
-                return avatarize(
-                    self.address or self._getLabel().encode('utf8'))
-            elif role == QtCore.Qt.ForegroundRole:
+            if role == QtCore.Qt.ItemDataRole.DecorationRole:
+                return avatarize(self.address or self._getLabel())
+            elif role == QtCore.Qt.ItemDataRole.ForegroundRole:
                 return self.accountBrush()
         return super(Ui_AddressWidget, self).data(column, role)
 
     def setData(self, column, role, value):
         """Save account label (if you edit in the the UI, this will be triggered and will save it to keys.dat)"""
-        if role == QtCore.Qt.EditRole \
+        if role == QtCore.Qt.ItemDataRole.EditRole \
                 and self.type != AccountMixin.SUBSCRIPTION:
-            config.set(
-                str(self.address), 'label',
-                str(value.toString().toUtf8())
-                if isinstance(value, QtCore.QVariant)
-                else value.encode('utf-8')
-            )
+            config.set(str(self.address), 'label', _text(value))
             config.save()
         return super(Ui_AddressWidget, self).setData(column, role, value)
 
     def setAddress(self, address):
         """Set address to object (for QT UI)"""
         super(Ui_AddressWidget, self).setAddress(address)
-        self.setData(0, QtCore.Qt.UserRole, self.address)
+        self.setData(0, QtCore.Qt.ItemDataRole.UserRole, self.address)
 
     def _getSortRank(self):
         return self.type if self.isEnabled else (self.type + 100)
@@ -287,7 +281,7 @@ class Ui_AddressWidget(BMTreeWidgetItem, SettingsMixin):
     def __lt__(self, other):
         # pylint: disable=protected-access
         if isinstance(other, Ui_AddressWidget):
-            reverse = QtCore.Qt.DescendingOrder == \
+            reverse = QtCore.Qt.SortOrder.DescendingOrder == \
                 self.treeWidget().header().sortIndicatorOrder()
             if self._getSortRank() == other._getSortRank():
                 x = self._getLabel().lower()
@@ -298,7 +292,7 @@ class Ui_AddressWidget(BMTreeWidgetItem, SettingsMixin):
                 if self._getSortRank() < other._getSortRank() else reverse
             )
 
-        return super(QtGui.QTreeWidgetItem, self).__lt__(other)
+        return super(QtWidgets.QTreeWidgetItem, self).__lt__(other)
 
 
 class Ui_SubscriptionWidget(Ui_AddressWidget):
@@ -314,8 +308,8 @@ class Ui_SubscriptionWidget(Ui_AddressWidget):
         if queryreturn != []:
             for row in queryreturn:
                 retval, = row
-            return unicode(retval, 'utf-8', 'ignore')
-        return unicode(self.address, 'utf-8')
+            return _text(retval)
+        return self.address
 
     def setType(self):
         """Set account type"""
@@ -324,29 +318,26 @@ class Ui_SubscriptionWidget(Ui_AddressWidget):
 
     def setData(self, column, role, value):
         """Save subscription label to database"""
-        if role == QtCore.Qt.EditRole:
-            if isinstance(value, QtCore.QVariant):
-                label = str(
-                    value.toString().toUtf8()).decode('utf-8', 'ignore')
-            else:
-                label = unicode(value, 'utf-8', 'ignore')
+        if role == QtCore.Qt.ItemDataRole.EditRole:
             sqlExecute(
                 '''UPDATE subscriptions SET label=? WHERE address=?''',
-                label, self.address)
+                _text(value), self.address)
         return super(Ui_SubscriptionWidget, self).setData(column, role, value)
 
 
-class BMTableWidgetItem(QtGui.QTableWidgetItem, SettingsMixin):
+class BMTableWidgetItem(QtWidgets.QTableWidgetItem, SettingsMixin):
     """A common abstract class for Table widget item"""
 
     def __init__(self, label=None, unread=False):
-        super(QtGui.QTableWidgetItem, self).__init__()
+        super(QtWidgets.QTableWidgetItem, self).__init__()
         self.setLabel(label)
         self.setUnread(unread)
         self._setup()
 
     def _setup(self):
-        self.setFlags(QtCore.Qt.ItemIsSelectable | QtCore.Qt.ItemIsEnabled)
+        self.setFlags(
+            QtCore.Qt.ItemFlag.ItemIsSelectable
+            | QtCore.Qt.ItemFlag.ItemIsEnabled)
 
     def setLabel(self, label):
         """Set object label"""
@@ -359,10 +350,12 @@ class BMTableWidgetItem(QtGui.QTableWidgetItem, SettingsMixin):
     def data(self, role):
         """Return object data (QT UI)"""
         if role in (
-            QtCore.Qt.DisplayRole, QtCore.Qt.EditRole, QtCore.Qt.ToolTipRole
+            QtCore.Qt.ItemDataRole.DisplayRole,
+            QtCore.Qt.ItemDataRole.EditRole,
+            QtCore.Qt.ItemDataRole.ToolTipRole
         ):
             return self.label
-        elif role == QtCore.Qt.FontRole:
+        elif role == QtCore.Qt.ItemDataRole.FontRole:
             font = QtGui.QFont()
             font.setBold(self.unread)
             return font
@@ -382,13 +375,13 @@ class BMAddressWidget(BMTableWidgetItem, AccountMixin):
 
     def data(self, role):
         """Return object data (QT UI)"""
-        if role == QtCore.Qt.ToolTipRole:
+        if role == QtCore.Qt.ItemDataRole.ToolTipRole:
             return self.label + " (" + self.address + ")"
-        elif role == QtCore.Qt.DecorationRole:
+        elif role == QtCore.Qt.ItemDataRole.DecorationRole:
             if config.safeGetBoolean(
                     'bitmessagesettings', 'useidenticons'):
                 return avatarize(self.address or self.label)
-        elif role == QtCore.Qt.ForegroundRole:
+        elif role == QtCore.Qt.ItemDataRole.ForegroundRole:
             return self.accountBrush()
         return super(BMAddressWidget, self).data(role)
 
@@ -411,9 +404,7 @@ class MessageList_AddressWidget(BMAddressWidget):
                 AccountMixin.CHAN, AccountMixin.MAILINGLIST):
             try:
                 # pylint: disable=redefined-variable-type
-                newLabel = unicode(
-                    config.get(self.address, 'label'),
-                    'utf-8', 'ignore')
+                newLabel = config.get(self.address, 'label')
             except:
                 queryreturn = sqlQuery(
                     '''select label from addressbook where address=?''', self.address)
@@ -422,19 +413,19 @@ class MessageList_AddressWidget(BMAddressWidget):
                 '''select label from subscriptions where address=?''', self.address)
         if queryreturn:
             for row in queryreturn:
-                newLabel = unicode(row[0], 'utf-8', 'ignore')
+                newLabel = _text(row[0])
 
         self.label = newLabel
 
     def data(self, role):
         """Return object data (QT UI)"""
-        if role == QtCore.Qt.UserRole:
+        if role == QtCore.Qt.ItemDataRole.UserRole:
             return self.address
         return super(MessageList_AddressWidget, self).data(role)
 
     def setData(self, role, value):
         """Set object data"""
-        if role == QtCore.Qt.EditRole:
+        if role == QtCore.Qt.ItemDataRole.EditRole:
             self.setLabel()
         return super(MessageList_AddressWidget, self).setData(role, value)
 
@@ -442,7 +433,7 @@ class MessageList_AddressWidget(BMAddressWidget):
     def __lt__(self, other):
         if isinstance(other, MessageList_AddressWidget):
             return self.label.lower() < other.label.lower()
-        return super(QtGui.QTableWidgetItem, self).__lt__(other)
+        return super(QtWidgets.QTableWidgetItem, self).__lt__(other)
 
 
 class MessageList_SubjectWidget(BMTableWidgetItem):
@@ -457,17 +448,17 @@ class MessageList_SubjectWidget(BMTableWidgetItem):
 
     def data(self, role):
         """Return object data (QT UI)"""
-        if role == QtCore.Qt.UserRole:
+        if role == QtCore.Qt.ItemDataRole.UserRole:
             return self.subject
-        if role == QtCore.Qt.ToolTipRole:
-            return escape(unicode(self.subject, 'utf-8'))
+        if role == QtCore.Qt.ItemDataRole.ToolTipRole:
+            return escape(_text(self.subject))
         return super(MessageList_SubjectWidget, self).data(role)
 
     # label (or address) alphabetically, disabled at the end
     def __lt__(self, other):
         if isinstance(other, MessageList_SubjectWidget):
             return self.label.lower() < other.label.lower()
-        return super(QtGui.QTableWidgetItem, self).__lt__(other)
+        return super(QtWidgets.QTableWidgetItem, self).__lt__(other)
 
 
 # In order for the time columns on the Inbox and Sent tabs to be sorted
@@ -476,28 +467,31 @@ class MessageList_SubjectWidget(BMTableWidgetItem):
 class MessageList_TimeWidget(BMTableWidgetItem):
     """
     A subclass of QTableWidgetItem for received (lastactiontime) field.
-    '<' operator is overloaded to sort by TimestampRole == 33
-    msgid is available by QtCore.Qt.UserRole
+    '<' operator is overloaded to sort by TimestampRole == 257
+    msgid is available by QtCore.Qt.ItemDataRole.UserRole
     """
 
-    def __init__(self, label=None, unread=False, timestamp=None, msgid=''):
+    def __init__(self, label=None, unread=False, timestamp=None, msgid=b''):
         super(MessageList_TimeWidget, self).__init__(label, unread)
-        self.setData(QtCore.Qt.UserRole, QtCore.QByteArray(msgid))
+        self.setData(
+            QtCore.Qt.ItemDataRole.UserRole, QtCore.QByteArray(msgid))
         self.setData(TimestampRole, int(timestamp))
 
     def __lt__(self, other):
         return self.data(TimestampRole) < other.data(TimestampRole)
 
-    def data(self, role=QtCore.Qt.UserRole):
+    def data(self, role=QtCore.Qt.ItemDataRole.UserRole):
         """
-        Returns expected python types for QtCore.Qt.UserRole and TimestampRole
-        custom roles and super for any Qt role
+        Returns expected python types for QtCore.Qt.ItemDataRole.UserRole
+        and TimestampRole custom roles and super for any Qt role
         """
         data = super(MessageList_TimeWidget, self).data(role)
         if role == TimestampRole:
-            return int(data.toPyObject())
-        if role == QtCore.Qt.UserRole:
-            return str(data.toPyObject())
+            return int(data)
+        if role == QtCore.Qt.ItemDataRole.UserRole:
+            # bytes(), not str(): str(QByteArray) is its b'...' repr, and
+            # this value is a msgid that goes back into SQL queries.
+            return bytes(data)
         return data
 
 
@@ -510,17 +504,14 @@ class Ui_AddressBookWidgetItem(BMAddressWidget):
 
     def data(self, role):
         """Return object data"""
-        if role == QtCore.Qt.UserRole:
+        if role == QtCore.Qt.ItemDataRole.UserRole:
             return self.type
         return super(Ui_AddressBookWidgetItem, self).data(role)
 
     def setData(self, role, value):
         """Set data"""
-        if role == QtCore.Qt.EditRole:
-            self.label = str(
-                value.toString().toUtf8()
-                if isinstance(value, QtCore.QVariant) else value
-            )
+        if role == QtCore.Qt.ItemDataRole.EditRole:
+            self.label = _text(value)
             if self.type in (
                     AccountMixin.NORMAL,
                     AccountMixin.MAILINGLIST, AccountMixin.CHAN):
@@ -538,13 +529,13 @@ class Ui_AddressBookWidgetItem(BMAddressWidget):
 
     def __lt__(self, other):
         if isinstance(other, Ui_AddressBookWidgetItem):
-            reverse = QtCore.Qt.DescendingOrder == \
+            reverse = QtCore.Qt.SortOrder.DescendingOrder == \
                 self.tableWidget().horizontalHeader().sortIndicatorOrder()
 
             if self.type == other.type:
                 return self.label.lower() < other.label.lower()
             return not reverse if self.type < other.type else reverse
-        return super(QtGui.QTableWidgetItem, self).__lt__(other)
+        return super(QtWidgets.QTableWidgetItem, self).__lt__(other)
 
 
 class Ui_AddressBookWidgetItemLabel(Ui_AddressBookWidgetItem):
@@ -567,14 +558,14 @@ class Ui_AddressBookWidgetItemAddress(Ui_AddressBookWidgetItem):
 
     def data(self, role):
         """Return object data"""
-        if role == QtCore.Qt.ToolTipRole:
+        if role == QtCore.Qt.ItemDataRole.ToolTipRole:
             return self.address
-        if role == QtCore.Qt.DecorationRole:
+        if role == QtCore.Qt.ItemDataRole.DecorationRole:
             return None
         return super(Ui_AddressBookWidgetItemAddress, self).data(role)
 
 
-class AddressBookCompleter(QtGui.QCompleter):
+class AddressBookCompleter(QtWidgets.QCompleter):
     """Addressbook completer"""
 
     def __init__(self):
@@ -588,14 +579,13 @@ class AddressBookCompleter(QtGui.QCompleter):
 
     def splitPath(self, path):
         """Split on semicolon"""
-        text = unicode(path.toUtf8(), 'utf-8')
+        text = _text(path)
         return [text[:self.widget().cursorPosition()].split(';')[-1].strip()]
 
     def pathFromIndex(self, index):
         """Perform autocompletion (reimplemented QCompleter method)"""
-        autoString = unicode(
-            index.data(QtCore.Qt.EditRole).toString().toUtf8(), 'utf-8')
-        text = unicode(self.widget().text().toUtf8(), 'utf-8')
+        autoString = _text(index.data(QtCore.Qt.ItemDataRole.EditRole))
+        text = _text(self.widget().text())
 
         # If cursor position was saved, restore it, else save it
         if self.cursorPos != -1:

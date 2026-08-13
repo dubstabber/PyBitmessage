@@ -1,14 +1,25 @@
 """
 Regression tests for :mod:`tr` -- the translation shim.
 
-Historically ``translateText`` called ``os._exit(0)`` when PyQt4 was
+Historically ``translateText`` called ``os._exit(0)`` when PyQt was
 missing and ``state.enableGUI`` was still True (its default).  Any process
 that imported application modules without going through ``bitmessagemain``
 (tests, API embeddings) was silently killed -- from any thread, skipping
 buffers and cleanup, with exit code 0 -- the first time anything asked for
 a translated string.  It must degrade to the plain-text daemon path
 instead.
+
+The GUI port (PyQt4 -> PyQt6) adds a second contract.  Qt4's
+``QApplication.translate`` returned a ``QString``, which has ``.arg()``;
+PyQt6 returns a plain ``str``, which does not.  ``.arg()`` is called on
+translated strings from *daemon* threads (class_singleWorker,
+class_addressGenerator, namecoin, upnp), so a plain ``str`` would raise
+``AttributeError`` deep inside the worker.  ``_translate`` therefore
+returns a ``str`` subclass that implements Qt's ``QString::arg``
+placeholder semantics.
 """
+import sys
+
 import pytest
 
 import state
@@ -16,10 +27,22 @@ import tr
 
 pytestmark = pytest.mark.crypto
 
+try:
+    import PyQt6  # noqa: F401  pylint: disable=unused-import
+    HAVE_PYQT = True
+except ImportError:
+    HAVE_PYQT = False
+
+
+def _block_pyqt(monkeypatch):
+    """Make ``from PyQt6 import ...`` raise ImportError for this test."""
+    monkeypatch.setitem(sys.modules, "PyQt6", None)
+
 
 def test_translate_survives_missing_qt_with_gui_enabled(monkeypatch, capsys):
-    """PyQt4 is not importable here; the process must survive the attempt."""
+    """With the GUI enabled but PyQt absent, the process must survive."""
     monkeypatch.setattr(state, "enableGUI", True)
+    _block_pyqt(monkeypatch)
     result = tr._translate("MainWindow", "Generating one new address")
     # Reaching this line at all is the regression guard (it used to die
     # with os._exit(0)); the result must be the untranslated text.
@@ -36,3 +59,103 @@ def test_translate_daemon_mode_placeholder_text():
     result = tr._translate("MainWindow", "Deleted %1 messages")
     # Placeholder-bearing strings return the arg-consuming shim object.
     assert result.arg(7) == "Deleted 1 messages"
+
+
+# --- the Qt branch: a str you can still call .arg() on ------------------
+
+@pytest.mark.skipif(not HAVE_PYQT, reason="needs the 'qt' extra")
+def test_translate_gui_mode_returns_a_real_str(monkeypatch):
+    """Callers concatenate and format the result; it must be a str."""
+    monkeypatch.setattr(state, "enableGUI", True)
+    result = tr._translate("MainWindow", "plain text")
+    assert isinstance(result, str)
+    assert result == "plain text"
+    assert "a " + result == "a plain text"
+
+
+@pytest.mark.skipif(not HAVE_PYQT, reason="needs the 'qt' extra")
+def test_translate_gui_mode_arg_substitutes_placeholder(monkeypatch):
+    """The daemon does _translate(...).arg(x) from worker threads."""
+    monkeypatch.setattr(state, "enableGUI", True)
+    result = tr._translate("MainWindow", "Generating %1 new addresses.")
+    assert result.arg("3") == "Generating 3 new addresses."
+
+
+@pytest.mark.skipif(not HAVE_PYQT, reason="needs the 'qt' extra")
+def test_translate_gui_mode_arg_chains_in_placeholder_order(monkeypatch):
+    """class_singleWorker chains .arg().arg().arg() on one string."""
+    monkeypatch.setattr(state, "enableGUI", True)
+    result = tr._translate("MainWindow", "%1 then %2 then %3")
+    assert result.arg("a").arg("b").arg("c") == "a then b then c"
+
+
+@pytest.mark.skipif(not HAVE_PYQT, reason="needs the 'qt' extra")
+def test_translate_gui_mode_arg_fills_lowest_numbered_first(monkeypatch):
+    """Qt fills the lowest-numbered marker, not the leftmost."""
+    monkeypatch.setattr(state, "enableGUI", True)
+    result = tr._translate("MainWindow", "%2 before %1")
+    assert result.arg("first") == "%2 before first"
+    assert result.arg("first").arg("second") == "second before first"
+
+
+@pytest.mark.skipif(not HAVE_PYQT, reason="needs the 'qt' extra")
+def test_translate_gui_mode_arg_returns_arg_capable_result(monkeypatch):
+    """The value returned by .arg() must itself accept .arg()."""
+    monkeypatch.setattr(state, "enableGUI", True)
+    result = tr._translate("MainWindow", "%1/%2").arg("a")
+    assert hasattr(result, "arg")
+    assert result.arg("b") == "a/b"
+
+
+@pytest.mark.skipif(not HAVE_PYQT, reason="needs the 'qt' extra")
+def test_translate_gui_mode_arg_accepts_several_values(monkeypatch):
+    """Qt's arg() has a multi-argument overload."""
+    monkeypatch.setattr(state, "enableGUI", True)
+    assert tr._translate("MainWindow", "%1-%2").arg("a", "b") == "a-b"
+
+
+@pytest.mark.skipif(not HAVE_PYQT, reason="needs the 'qt' extra")
+def test_translate_gui_mode_arg_coerces_non_strings(monkeypatch):
+    """Call sites pass ints and floats straight through."""
+    monkeypatch.setattr(state, "enableGUI", True)
+    assert tr._translate("MainWindow", "%1 items").arg(7) == "7 items"
+
+
+@pytest.mark.skipif(not HAVE_PYQT, reason="needs the 'qt' extra")
+def test_translate_gui_mode_arg_does_not_reinterpret_substituted_text(
+        monkeypatch):
+    """A substituted value containing %1 must not be filled by the next arg."""
+    monkeypatch.setattr(state, "enableGUI", True)
+    result = tr._translate("MainWindow", "%1 and %2").arg("%2").arg("x")
+    assert result == "%2 and x"
+
+
+@pytest.mark.skipif(not HAVE_PYQT, reason="needs the 'qt' extra")
+def test_translate_gui_mode_arg_survives_backslashes(monkeypatch):
+    """re.sub replacement escapes would corrupt a Windows path."""
+    monkeypatch.setattr(state, "enableGUI", True)
+    result = tr._translate("MainWindow", "at %1").arg(r"C:\new\g<0>")
+    assert result == r"at C:\new\g<0>"
+
+
+@pytest.mark.skipif(not HAVE_PYQT, reason="needs the 'qt' extra")
+def test_translate_gui_mode_arg_without_placeholder_is_a_noop(monkeypatch):
+    """Qt drops the value when there is no marker left; never raise."""
+    monkeypatch.setattr(state, "enableGUI", True)
+    assert tr._translate("MainWindow", "no markers").arg("x") == "no markers"
+
+
+@pytest.mark.skipif(not HAVE_PYQT, reason="needs the 'qt' extra")
+def test_translate_gui_mode_distinguishes_two_digit_markers(monkeypatch):
+    """%1 must not eat the prefix of %10."""
+    monkeypatch.setattr(state, "enableGUI", True)
+    result = tr._translate("MainWindow", "%1 %10").arg("a")
+    assert result == "a %10"
+
+
+@pytest.mark.skipif(not HAVE_PYQT, reason="needs the 'qt' extra")
+def test_translate_gui_mode_plural_form(monkeypatch):
+    """The n= form reaches Qt's plural machinery (used by l10n callers)."""
+    monkeypatch.setattr(state, "enableGUI", True)
+    assert tr._translate("MainWindow", "%n message(s)", None, None, 3) \
+        == "3 message(s)"

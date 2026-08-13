@@ -1,10 +1,15 @@
 """
 Translating text
 """
+import re
+
 try:
     import state
 except ImportError:
     from . import state
+
+# Qt place markers: %1 .. %99 (Qt also accepts %01; findall keeps it simple).
+_PLACEHOLDER = re.compile(r'%(\d\d?)')
 
 
 class translateClass:
@@ -26,6 +31,79 @@ class translateClass:
         return self.text
 
 
+class TranslatedString(str):
+    """
+    A ``str`` that still answers ``.arg()``.
+
+    Qt4's ``QApplication.translate`` handed back a ``QString``, whose
+    ``arg()`` fills the lowest-numbered ``%n`` place marker.  PyQt6 returns
+    a plain ``str``, and ``.arg()`` is called on translated strings from
+    daemon threads (``class_singleWorker``, ``class_addressGenerator``,
+    ``namecoin``, ``upnp``) as well as from the GUI -- so dropping the
+    method would turn a status-bar update into an ``AttributeError`` deep
+    inside a worker.  This keeps every existing call site working and
+    keeps the ``%1``-style placeholders in the shipped ``.ts``/``.qm``
+    catalogs valid.
+
+    Text that has already been substituted in is never rescanned, so a
+    user-controlled label containing ``%1`` cannot capture the next
+    argument.
+    """
+
+    def __new__(cls, value, protected=()):
+        obj = super(TranslatedString, cls).__new__(cls, value)
+        obj.protected = tuple(protected)
+        return obj
+
+    def arg(self, *values):
+        """Substitute the lowest-numbered remaining place marker(s)"""
+        result = self
+        for value in values:
+            result = result._arg(value)
+        return result
+
+    def _arg(self, value):
+        """Fill every occurrence of the single lowest-numbered marker"""
+        text = str(self)
+        protected = getattr(self, 'protected', ())
+
+        def is_protected(index):
+            return any(start <= index < end for start, end in protected)
+
+        markers = [
+            m for m in _PLACEHOLDER.finditer(text) if not is_protected(m.start())
+        ]
+        if not markers:
+            # Qt silently drops the value when nothing is left to fill.
+            return self
+
+        lowest = min(int(m.group(1)) for m in markers)
+        targets = [m for m in markers if int(m.group(1)) == lowest]
+
+        replacement = str(value)
+        pieces = []
+        spans = []
+        pos = 0
+        delta = 0
+        for match in targets:
+            pieces.append(text[pos:match.start()])
+            start = match.start() + delta
+            pieces.append(replacement)
+            spans.append((start, start + len(replacement)))
+            delta += len(replacement) - (match.end() - match.start())
+            pos = match.end()
+        pieces.append(text[pos:])
+
+        for start, end in protected:
+            shift = sum(
+                len(replacement) - (m.end() - m.start())
+                for m in targets if m.end() <= start
+            )
+            spans.append((start + shift, end + shift))
+
+        return TranslatedString(''.join(pieces), tuple(sorted(spans)))
+
+
 def _translate(context, text, disambiguation=None, encoding=None, n=None):
     # pylint: disable=unused-argument
     return translateText(context, text, n)
@@ -39,7 +117,7 @@ def translateText(context, text, n=None):
         enableGUI = True
     if enableGUI:
         try:
-            from PyQt4 import QtCore, QtGui  # pylint: disable=import-error
+            from PyQt6 import QtCore  # pylint: disable=import-error
         except Exception as err:
             # Degrade to the untranslated daemon-mode path. This used to
             # os._exit(0) -- killing the whole process (from any thread,
@@ -54,10 +132,13 @@ def translateText(context, text, n=None):
                   ' If you want to run in daemon mode, see https://bitmessage.org/wiki/Daemon')
             print('Error message:', err)
         else:
+            # QCoreApplication, not QApplication: this shim is imported by
+            # daemon modules, and the base class needs no QtWidgets.
             if n is None:
-                return QtGui.QApplication.translate(context, text)
-            return QtGui.QApplication.translate(
-                context, text, None, QtCore.QCoreApplication.CodecForTr, n)
+                return TranslatedString(
+                    QtCore.QCoreApplication.translate(context, text))
+            return TranslatedString(
+                QtCore.QCoreApplication.translate(context, text, None, n))
     if '%' in text:
         return translateClass(context, text.replace('%', '', 1))
     return text

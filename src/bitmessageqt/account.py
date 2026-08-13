@@ -7,20 +7,17 @@ Account related functions.
 
 """
 # pylint: disable=import-error
-from __future__ import absolute_import
-
 import inspect
 import re
 import sys
 import time
-
-from PyQt4 import QtGui
 
 import queues
 from addresses import decodeAddress
 from bmconfigparser import config
 from helper_ackPayload import genAckPayload
 from helper_sql import sqlQuery, sqlExecute
+from tr import _translate
 from .foldertree import AccountMixin
 from .utils import str_broadcast_subscribers
 
@@ -150,10 +147,9 @@ class BMAccount(object):
 
         self.toAddress = toAddress
         self.fromAddress = fromAddress
-        if isinstance(subject, unicode):
-            self.subject = str(subject)
-        else:
-            self.subject = subject
+        self.subject = (
+            subject.decode('utf-8', 'replace')
+            if isinstance(subject, bytes) else subject)
         self.message = message
         self.fromLabel = self.getLabel(fromAddress)
         self.toLabel = self.getLabel(toAddress)
@@ -273,7 +269,7 @@ class MailchuckAccount(GatewayAccount):
 
         self.toAddress = self.registrationAddress
         self.subject = "config"
-        self.message = QtGui.QApplication.translate(
+        self.message = _translate(
             "Mailchuck",
             """# You can use this to configure your email gateway account
 # Uncomment the setting you want to use

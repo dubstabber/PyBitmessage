@@ -1,7 +1,7 @@
 import hashlib
 import os
 
-from PyQt4 import QtGui  # pylint: disable=import-error
+from PyQt6 import QtGui  # pylint: disable=import-error
 
 import state
 from addresses import addBMIfNotPresent
@@ -9,6 +9,11 @@ from bmconfigparser import config
 
 str_broadcast_subscribers = '[Broadcast subscribers]'
 str_chan = '[chan]'
+
+
+def _as_text(value):
+    """Accept either a str address or an already-encoded label"""
+    return value.decode('utf-8', 'replace') if isinstance(value, bytes) else value
 
 
 def identiconize(address):
@@ -37,8 +42,10 @@ def identiconize(address):
         # Licesensed under FreeBSD License.
         # stripped from PIL and uses QT instead (by sendiulo, same license)
         import qidenticon
+        # hashlib wants bytes; every caller hands us text.
         icon_hash = hashlib.md5(
-            addBMIfNotPresent(address) + identiconsuffix).hexdigest()
+            (addBMIfNotPresent(_as_text(address))
+             + identiconsuffix).encode('utf-8')).hexdigest()
         use_two_colors = identicon_lib[:len('qidenticon_two')] == 'qidenticon_two'
         opacity = int(
             identicon_lib not in (
@@ -51,7 +58,7 @@ def identiconize(address):
         # filename = './images/identicons/'+hash+'.png'
         # image.save(filename)
         idcon = QtGui.QIcon()
-        idcon.addPixmap(image, QtGui.QIcon.Normal, QtGui.QIcon.Off)
+        idcon.addPixmap(image, QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off)
         return idcon
     elif identicon_lib == 'pydenticon':
         # Here you could load pydenticon.py
@@ -64,13 +71,13 @@ def identiconize(address):
         # note that it requires pillow (or PIL) to be installed:
         # https://python-pillow.org/
         idcon_render = Pydenticon(
-            addBMIfNotPresent(address) + identiconsuffix, size * 3)
+            addBMIfNotPresent(_as_text(address)) + identiconsuffix, size * 3)
         rendering = idcon_render._render()  # pylint: disable=protected-access
-        data = rendering.convert("RGBA").tostring("raw", "RGBA")
-        qim = QtGui.QImage(data, size, size, QtGui.QImage.Format_ARGB32)
+        data = rendering.convert("RGBA").tobytes("raw", "RGBA")
+        qim = QtGui.QImage(data, size, size, QtGui.QImage.Format.Format_ARGB32)
         pix = QtGui.QPixmap.fromImage(qim)
         idcon = QtGui.QIcon()
-        idcon.addPixmap(pix, QtGui.QIcon.Normal, QtGui.QIcon.Off)
+        idcon.addPixmap(pix, QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off)
         return idcon
 
 
@@ -81,12 +88,14 @@ def avatarize(address):
     falls back to identiconize(address)
     """
     idcon = QtGui.QIcon()
-    icon_hash = hashlib.md5(addBMIfNotPresent(address)).hexdigest()
+    address = _as_text(address)
+    icon_hash = hashlib.md5(
+        addBMIfNotPresent(address).encode('utf-8')).hexdigest()
     if address == str_broadcast_subscribers:
         # don't hash [Broadcast subscribers]
         icon_hash = address
-    # https://www.riverbankcomputing.com/static/Docs/PyQt4/qimagereader.html#supportedImageFormats
-    # QImageReader.supportedImageFormats ()
+    # https://doc.qt.io/qt-6/qimagereader.html#supportedImageFormats
+    # QImageReader.supportedImageFormats()
     extensions = [
         'PNG', 'GIF', 'JPG', 'JPEG', 'SVG', 'BMP', 'MNG', 'PBM', 'PGM', 'PPM',
         'TIFF', 'XBM', 'XPM', 'TGA']

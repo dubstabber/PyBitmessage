@@ -46,8 +46,8 @@ qrcode = ["qrcode>=7"]
 ripemd = ["pycryptodome"]
 tor = ["stem>=1.8.2"]
 xdg = ["pyxdg"]
-# satisfies qidenticon.py; the main GUI is still PyQt4 and awaits its port
-qt = ["PyQt5>=5.15; platform_machine == 'x86_64'"]
+# the Qt GUI (src/bitmessageqt) and qidenticon.py
+qt = ["PyQt6>=6.6; platform_machine == 'x86_64'"]
 # + the system 'dialog' binary (src/depends.py check_curses)
 curses = ["pythondialog"]
 
