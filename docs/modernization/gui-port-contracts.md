@@ -784,6 +784,51 @@ PY
   abort above. Drive them through Qt: `document().resource(...)`,
   `wizard.next()`, a real `QTimerEvent`, an actual `resize()`.
 
+### An exception *inside* a Qt virtual aborts the process
+
+*(found by widgets-core; verified across the full matrix)*
+
+This is the `QValidator.validate()` abort generalised. It is **not** about the
+return type — **any** exception raised while Qt is on the stack kills the
+interpreter:
+
+| situation | exit |
+|---|---|
+| `data()` raising, called from Python | caught normally |
+| `data()` raising, called by **Qt** (a `render()`), no `sys.excepthook` | **134 (abort)** |
+| same, with any `sys.excepthook` installed | 0 — fully suppressed |
+| same, with the shipped `debug.py` hook | 0, logs CRITICAL |
+
+`debug.py:68` sets `sys.excepthook = log_uncaught_exceptions` at import, and
+`bitmessageqt/__init__.py:26` does `from debug import logger`. **Importing a
+submodule directly does not install it** (verified: `sys.excepthook` is unchanged
+after `from bitmessageqt import foldertree`).
+
+Consequences, in both directions:
+
+- **In the app:** every `data()` in `foldertree.py` calls `config.get*` and
+  `sqlQuery`. A missing config section or a DB hiccup logs one CRITICAL line and
+  renders a blank cell — the app survives, but the log is now the *only* signal.
+- **In tests, worse:** a GUI test that transitively imports `debug` has exceptions
+  **silently swallowed**, so a test that renders a view and asserts "no exception"
+  is green while `data()` throws on every cell — the same green-and-worthless
+  shape as the `viewport()` trap. A test that does *not* import `debug` crashes
+  the whole pytest process instead of failing one case.
+- **Therefore the GUI test conftest must install a `sys.excepthook` that records
+  the exception and fails the test.** Relying on either default is wrong: one
+  hides failures, the other destroys the run.
+
+### Sweeping for int-parameter methods: use the union, not the intersection
+
+*(methodology warning from the class-1 sweep)*
+
+Building the "takes an int" method list as *takes int **and** never takes float*
+silently drops `resize`, `setValue`, `setMaximum`, `setMinimum`,
+`setContentsMargins`, `setSpacing`, `setTabStopWidth` — because some unrelated
+PyQt6 class has a float overload of the same name. That subtraction would hide a
+real `setValue(x / 2)`. **Take the union and triage by hand**, and validate the
+analyser against known-bad inputs before trusting a negative result.
+
 ### A zero result needs a denominator
 
 Four separate checks in this port reported clean while measuring nothing:
