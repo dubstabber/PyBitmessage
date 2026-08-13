@@ -1,12 +1,20 @@
 """
-PyQt4 test for support request dialog
+Test for the support request dialog.
+
+Live-backend tier: drives the real main window's "Contact Support" menu
+action against a live database, so only ``bitmessagemain.py -t`` runs
+this (pytest does not collect it -- the filename does not match
+``test_*.py``).
+
+Note this is ``bitmessageqt/tests/support.py``; the module under test is
+``bitmessageqt/support.py``.
 """
-# from PyQt4 import QtTest
 
 import sys
 
-from main import TestBase  # pylint: disable=no-name-in-module
 from shared import isAddressInMyAddressBook
+
+from .main import TestBase
 
 
 class TestSupport(TestBase):
@@ -33,3 +41,9 @@ class TestSupport(TestBase):
             ui.lineEditSubject.text(), self.SUPPORT_SUBJECT)
         self.assertIn(
             sys.version, ui.textEditMessage.toPlainText())
+
+    def test_support_address_matches_the_module(self):
+        """The literal above must track bitmessageqt/support.py"""
+        from bitmessageqt import support
+        self.assertEqual(support.SUPPORT_ADDRESS, self.SUPPORT_ADDRESS)
+        self.assertEqual(support.SUPPORT_SUBJECT, self.SUPPORT_SUBJECT)

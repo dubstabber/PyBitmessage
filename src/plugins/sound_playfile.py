@@ -22,9 +22,8 @@ except ImportError:
 
     def connect_plugin(sound_file):
         """This function implements the entry point."""
-        # pylint: disable=global-statement,global-variable-not-assigned
-        global play_cmd
-
+        # play_cmd is only ever mutated (play_cmd[ext] = cmd), never
+        # rebound, so it needs no global statement -- flake8 F824.
         ext = os.path.splitext(sound_file)[-1]
         try:
             return _subprocess(play_cmd[ext], sound_file)

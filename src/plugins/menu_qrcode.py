@@ -3,10 +3,10 @@
 A menu plugin showing QR-Code for bitmessage address in modal dialog.
 """
 
-import urllib
+from urllib.parse import urlencode
 
 import qrcode
-from PyQt4 import QtCore, QtGui  # pylint: disable=import-error
+from PyQt6 import QtCore, QtGui, QtWidgets  # pylint: disable=import-error
 
 from pybitmessage.tr import _translate
 
@@ -15,15 +15,18 @@ from pybitmessage.tr import _translate
 class Image(qrcode.image.base.BaseImage):  # pylint: disable=abstract-method
     """Image output class for qrcode using QPainter"""
 
-    def __init__(self, border, width, box_size):
+    def __init__(self, border, width, box_size, *args, **kwargs):
         # pylint: disable=super-init-not-called
+        # qrcode >= 7 passes qrcode_modules (and any factory kwargs) to
+        # the image factory, so the signature has to absorb them even
+        # though this renderer only needs the geometry.
         self.border = border
         self.width = width
         self.box_size = box_size
         size = (width + border * 2) * box_size
         self._image = QtGui.QImage(
-            size, size, QtGui.QImage.Format_RGB16)
-        self._image.fill(QtCore.Qt.white)
+            size, size, QtGui.QImage.Format.Format_RGB16)
+        self._image.fill(QtCore.Qt.GlobalColor.white)
 
     def pixmap(self):
         """Get image pixmap"""
@@ -36,26 +39,32 @@ class Image(qrcode.image.base.BaseImage):  # pylint: disable=abstract-method
             (col + self.border) * self.box_size,
             (row + self.border) * self.box_size,
             self.box_size, self.box_size,
-            QtCore.Qt.black)
+            QtCore.Qt.GlobalColor.black)
 
 
-class QRCodeDialog(QtGui.QDialog):
+class QRCodeDialog(QtWidgets.QDialog):
     """The dialog"""
     def __init__(self, parent):
         super(QRCodeDialog, self).__init__(parent)
-        self.image = QtGui.QLabel(self)
-        self.label = QtGui.QLabel(self)
+        self.image = QtWidgets.QLabel(self)
+        self.label = QtWidgets.QLabel(self)
         font = QtGui.QFont()
         font.setBold(True)
-        font.setWeight(75)
+        # Qt4 weights ran 0..99, where 75 was QFont::Bold; Qt6 runs
+        # 1..1000 with Bold == 700, so a literal 75 here would land
+        # between Thin and ExtraLight -- and, coming after setBold(True),
+        # would silently undo it.
+        font.setWeight(QtGui.QFont.Weight.Bold)
         self.label.setFont(font)
         self.label.setAlignment(
-            QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
-        buttonBox = QtGui.QDialogButtonBox(self)
-        buttonBox.setOrientation(QtCore.Qt.Horizontal)
-        buttonBox.setStandardButtons(QtGui.QDialogButtonBox.Ok)
+            QtCore.Qt.AlignmentFlag.AlignLeft
+            | QtCore.Qt.AlignmentFlag.AlignVCenter)
+        buttonBox = QtWidgets.QDialogButtonBox(self)
+        buttonBox.setOrientation(QtCore.Qt.Orientation.Horizontal)
+        buttonBox.setStandardButtons(
+            QtWidgets.QDialogButtonBox.StandardButton.Ok)
         buttonBox.accepted.connect(self.accept)
-        layout = QtGui.QVBoxLayout(self)
+        layout = QtWidgets.QVBoxLayout(self)
         layout.addWidget(self.image)
         layout.addWidget(self.label)
         layout.addWidget(buttonBox)
@@ -72,7 +81,7 @@ class QRCodeDialog(QtGui.QDialog):
         self.label.setText(text)
         self.label.setToolTip(text)
         self.label.setFixedWidth(pixmap.width())
-        self.setFixedSize(QtGui.QWidget.sizeHint(self))
+        self.setFixedSize(QtWidgets.QWidget.sizeHint(self))
 
 
 def connect_plugin(form):
@@ -93,9 +102,11 @@ def connect_plugin(form):
                 return
         dialog.render(
             'bitmessage:%s' % account.address + (
-                '?' + urllib.urlencode({'label': label.encode('utf-8')})
+                # label is str; urlencode utf-8 encodes it itself, which
+                # is what the old .encode('utf-8') did by hand.
+                '?' + urlencode({'label': label})
                 if label != account.address else '')
         )
-        dialog.exec_()
+        dialog.exec()
 
     return on_action_ShowQR, _translate("MainWindow", "Show QR-code")

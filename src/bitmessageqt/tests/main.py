@@ -2,27 +2,32 @@
 # pylint: disable=import-error
 import sys
 import unittest
-
-from PyQt4 import QtCore, QtGui
 import queue
 
-import bitmessageqt
-from bitmessageqt import _translate, config, queues
+from PyQt6 import QtCore, QtWidgets
+
+from bmconfigparser import config
+from tr import _translate
+import queues
 
 
 # pylint: disable=too-few-public-methods
-class TestApp(QtGui.QApplication):
+class TestApp(QtWidgets.QApplication):
     """Lightweight QApplication subclass for tests, without the heavy
     BitmessageQtApplication init (QLocalSocket singleton check,
     organisation metadata, etc.)."""
 
     @staticmethod
     def get_windowstyle():
-        """Get window style set in config or default"""
-        return config.safeGet(
-            'bitmessagesettings', 'windowstyle',
-            'Windows' if sys.platform.startswith('win') else 'GTK+'
-        )
+        """Get window style set in config or default.
+
+        Delegates to the real application class rather than copying its
+        logic: the copy that used to live here had already gone stale
+        (it defaulted to 'GTK+', which Qt6's QStyleFactory does not
+        provide), and settings.py compares the two for equality.
+        """
+        from bitmessageqt import BitmessageQtApplication
+        return BitmessageQtApplication.get_windowstyle()
 
 
 def get_test_app():
@@ -30,9 +35,9 @@ def get_test_app():
 
     If the running app is a plain QApplication (missing get_windowstyle),
     patch in the required methods from TestApp."""
-    app = QtGui.QApplication.instance()
+    app = QtWidgets.QApplication.instance()
     if app is None:
-        return TestApp(sys.argv)
+        return TestApp(sys.argv[:1])
     if not hasattr(app, 'get_windowstyle'):
         # Bolt on the methods the tests expect; this happens when
         # another test already created a bare QApplication.
@@ -41,7 +46,11 @@ def get_test_app():
 
 
 class TestBase(unittest.TestCase):
-    """Base class for bitmessageqt test case"""
+    """Base class for bitmessageqt test case.
+
+    Live-backend tier: this builds the real main window, so it only runs
+    under ``bitmessagemain.py -t``.
+    """
 
     @classmethod
     def setUpClass(cls):
@@ -50,6 +59,10 @@ class TestBase(unittest.TestCase):
         cls.app = get_test_app()
 
     def setUp(self):
+        # imported here, not at module level: bitmessageqt/__init__.py
+        # pulls in the whole daemon-facing main window, and the modules
+        # that only need get_test_app() must not pay for that.
+        import bitmessageqt
         self.app = self.__class__.app
         self.window = self.app.activeWindow()
         if not self.window:
@@ -78,11 +91,16 @@ class TestMain(unittest.TestCase):
     """Test case for main window - basic features"""
 
     def test_translate(self):
-        """Check the results of _translate() with various args"""
-        self.assertIsInstance(
-            _translate("MainWindow", "Test"),
-            QtCore.QString
-        )
+        """Check the results of _translate() with various args.
+
+        Qt4 returned a QString here; QString does not exist in PyQt6 and
+        _translate now returns a str subclass that keeps QString's
+        .arg() (see docs/modernization/gui-port-contracts.md, Contract 6).
+        """
+        translated = _translate("MainWindow", "Test")
+        self.assertIsInstance(translated, str)
+        self.assertEqual(translated, "Test")
+        self.assertTrue(hasattr(translated, 'arg'))
 
 
 class TestUISignaler(TestBase):
@@ -96,5 +114,6 @@ class TestUISignaler(TestBase):
         ))
 
         QtCore.QTimer.singleShot(60, self.app.quit)
-        self.app.exec_()
-        # self.app.processEvents(QtCore.QEventLoop.AllEvents, 60)
+        self.app.exec()
+        # self.app.processEvents(
+        #     QtCore.QEventLoop.ProcessEventsFlag.AllEvents, 60)

@@ -1,10 +1,14 @@
 """
 Test PyQt addressbook
+
+Live-backend tier: needs the address generator thread and a real
+database, so only ``bitmessagemain.py -t`` runs this (pytest does not
+collect it -- the filename does not match ``test_*.py``).
 """
 import helper_addressbook
 from bitmessageqt.support import createAddressIfNeeded
 
-from main import TestBase  # pylint: disable=no-name-in-module
+from .main import TestBase
 
 
 class TestAddressbook(TestBase):

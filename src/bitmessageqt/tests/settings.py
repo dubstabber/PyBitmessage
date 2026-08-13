@@ -1,9 +1,18 @@
-"""Tests for PyBitmessage settings"""
+"""
+Tests for the PyBitmessage settings dialog.
+
+Live-backend tier: ``test_udp`` waits on the Announcer thread, so only
+``bitmessagemain.py -t`` runs this (pytest does not collect it -- the
+filename does not match ``test_*.py``).
+
+Note this is ``bitmessageqt/tests/settings.py``; the dialog under test is
+``bitmessageqt/settings.py``.
+"""
 # pylint: disable=import-error
 import threading
 import time
 
-from PyQt4 import QtCore, QtGui, QtTest
+from PyQt6 import QtCore, QtWidgets, QtTest
 
 from bmconfigparser import config
 from bitmessageqt import settings
@@ -49,8 +58,8 @@ class TestSettings(TestBase):
 
         def call_font_dialog():
             """A function to get the open font dialog and accept it"""
-            font_dialog = QtGui.QApplication.activeModalWidget()
-            self.assertTrue(isinstance(font_dialog, QtGui.QFontDialog))
+            font_dialog = QtWidgets.QApplication.activeModalWidget()
+            self.assertTrue(isinstance(font_dialog, QtWidgets.QFontDialog))
             selected_font = font_dialog.currentFont()
             self.assertEqual(
                 config.safeGet('bitmessagesettings', 'font'), '{},{}'.format(
@@ -65,7 +74,7 @@ class TestSettings(TestBase):
         def click_font_button():
             """Use QtTest to click the button"""
             QtTest.QTest.mouseClick(
-                self.dialog.buttonFont, QtCore.Qt.LeftButton)
+                self.dialog.buttonFont, QtCore.Qt.MouseButton.LeftButton)
 
         style_count = style_control.count()
         self.assertGreater(style_count, 1)
@@ -77,3 +86,13 @@ class TestSettings(TestBase):
         QtCore.QTimer.singleShot(30, click_font_button)
         QtCore.QTimer.singleShot(60, call_font_dialog)
         time.sleep(2)
+
+    def test_style_default_is_available_in_qt6(self):
+        """Qt6 dropped the GTK+ style; the default must still exist.
+
+        setStyle() with an unknown name is a silent no-op, and the
+        settings dialog then finds no matching entry in QStyleFactory,
+        so the combo box would show an unrelated style as "current".
+        """
+        self.assertIn(
+            self.app.get_windowstyle(), QtWidgets.QStyleFactory.keys())
