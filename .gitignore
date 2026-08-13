@@ -34,3 +34,7 @@ desktop/icons/
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# keys.dat holds private keys; pathmagic chdirs to src/, so a test run
+# or a stray daemon can drop one here. Never commit it.
+keys.dat
