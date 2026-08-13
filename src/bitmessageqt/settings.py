@@ -637,16 +637,22 @@ class SettingsDialog(QtWidgets.QDialog):
             # Python 2 and is a hard TypeError under 3. The branch was dead
             # until this port -- settings.py could not even import without
             # PyQt4 -- so enabling portable mode would have raised here.
-            # The mirror branch below already does the same thing correctly
-            # via config.save(), which also writes 0600.
+            # config.save() is what the mirror branch below already uses,
+            # and it also writes 0600.
+            #
+            # Capture the OLD location before repointing state.appdata: the
+            # removes below delete the copies we are migrating away from,
+            # and reading them out of state.appdata after the reassignment
+            # deletes the files config.save() has just written -- silently,
+            # orphaning the user's messages.dat in the exe folder and
+            # showing them an empty inbox on the next start.
+            previousAppdataLocation = state.appdata
             state.appdata = paths.lookupExeFolder()
             self.config.save()
             # Write the knownnodes.dat file to disk in the new location
             knownnodes.saveKnownNodes(paths.lookupExeFolder())
-            os.remove(state.appdata + 'keys.dat')
-            os.remove(state.appdata + 'knownnodes.dat')
-            previousAppdataLocation = state.appdata
-            state.appdata = paths.lookupExeFolder()
+            os.remove(previousAppdataLocation + 'keys.dat')
+            os.remove(previousAppdataLocation + 'knownnodes.dat')
             debug.resetLogging()
             try:
                 os.remove(previousAppdataLocation + 'debug.log')
