@@ -385,7 +385,11 @@ class command(object):  # pylint: disable=too-few-public-methods
                 into string of json
                 """
                 result = func(*args)
-                return result if isinstance(result, (int, str)) \
+                # float is passed through like int/str so a numeric
+                # result (e.g. add()) marshals as a number under legacy
+                # too, not the JSON string json.dumps would make of it --
+                # the xml variant already returns it as a number.
+                return result if isinstance(result, (int, float, str)) \
                     else json.dumps(result, indent=4)
             # functools.wraps sets __wrapped__, so inspect.signature()
             # in the wrong-arity handler reports the *handler's*
@@ -602,6 +606,22 @@ class BMRPCDispatcher(object, metaclass=CommandHandler):
                 % (e, text)
             )
 
+    @staticmethod
+    def _require_utf8(value, name):
+        """Reject a decoded bytes field that is not valid UTF-8 text.
+
+        Message subjects and bodies are UTF-8 on the wire; a non-UTF-8
+        one is accepted on send and delivered as the recipient's
+        'message is corrupt' placeholder, because helper_msgcoding
+        decodes with ``errors='replace'`` -- silent data loss.
+        ``addSubscription`` already rejects a non-UTF-8 label with error
+        17; apply the same contract to what is sent.
+        """
+        try:
+            value.decode('utf-8')
+        except UnicodeDecodeError:
+            raise APIError(17, '%s is not valid UTF-8 data.' % name)
+
     def _verifyAddress(self, address):
         status, addressVersionNumber, streamNumber, ripe = \
             decodeAddress(address)
@@ -643,6 +663,15 @@ class BMRPCDispatcher(object, metaclass=CommandHandler):
             message, encodingtype, read):
         subject = shared.fixPotentiallyInvalidUTF8Data(subject)
         message = shared.fixPotentiallyInvalidUTF8Data(message)
+        # inbox.received has TEXT column affinity, so the int(time.time())
+        # written at insert comes back as the str '1600000000'; the sent
+        # table's lastactiontime is INTEGER and comes back numeric. Coerce
+        # so the two timestamp fields carry the same JSON type. A corrupt
+        # non-numeric value is left as-is rather than failing the listing.
+        try:
+            received = int(received)
+        except (TypeError, ValueError):
+            pass
         return {
             'msgid': to_hex(msgid),
             'toAddress': toAddress,
@@ -1368,6 +1397,8 @@ class BMRPCDispatcher(object, metaclass=CommandHandler):
             raise APIError(6, 'The encoding type must be 2 or 3.')
         subject = self._decode(subject, "base64")
         message = self._decode(message, "base64")
+        self._require_utf8(subject, 'Subject')
+        self._require_utf8(message, 'Message')
         if len(subject + message) > (2 ** 18 - 500):
             raise APIError(27, 'Message is too long.')
         if TTL < 60 * 60:
@@ -1418,6 +1449,8 @@ class BMRPCDispatcher(object, metaclass=CommandHandler):
 
         subject = self._decode(subject, "base64")
         message = self._decode(message, "base64")
+        self._require_utf8(subject, 'Subject')
+        self._require_utf8(message, 'Message')
         if len(subject + message) > (2 ** 18 - 500):
             raise APIError(27, 'Message is too long.')
         if TTL < 60 * 60:
@@ -1500,6 +1533,11 @@ class BMRPCDispatcher(object, metaclass=CommandHandler):
         you were subscribed in the first place.
         """
 
+        # Reject a malformed address up front. Every sibling
+        # (addSubscription, the black/white-list writers, sendMessage)
+        # validates, but this one reported 'Deleted subscription if it
+        # existed.' for outright garbage.
+        self._verifyAddress(address)
         address = addBMIfNotPresent(address)
         sqlExecute("DELETE FROM subscriptions WHERE address=?", address)
         shared.reloadBroadcastSendersForWhichImWatching()
@@ -1546,9 +1584,32 @@ class BMRPCDispatcher(object, metaclass=CommandHandler):
         """
         encryptedPayload = self._decode(encryptedPayload, "hex")
 
-        nonce, = unpack('>Q', encryptedPayload[:8])
-        objectType, toStreamNumber, expiresTime = \
-            protocol.decodeObjectParameters(encryptedPayload)
+        # 8-byte nonce + the v3 object header (8-byte expiry, 4-byte
+        # object type, then at least a 1-byte stream varint) is the floor
+        # for decodeObjectParameters below. Without it a short string was
+        # unpacked into a garbage stream number and announced to peers, or
+        # -- shorter still -- raised struct.error that surfaced as an
+        # opaque 'Unexpected API Failure' rather than a decode error.
+        if len(encryptedPayload) < 8 + 12:
+            raise APIError(
+                28, 'Invalid parameter: pre-encrypted object too short')
+        try:
+            nonce, = unpack('>Q', encryptedPayload[:8])
+            objectType, toStreamNumber, expiresTime = \
+                protocol.decodeObjectParameters(encryptedPayload)
+        except (error, IndexError, ValueError, varintDecodeError):
+            raise APIError(
+                28, 'Invalid parameter: cannot parse pre-encrypted object')
+        if toStreamNumber < 1:
+            raise APIError(
+                28, 'Invalid parameter: object has no stream number')
+        # A long-expired object hits a trivially easy PoW target (the TTL
+        # below goes negative), is announced with a fresh inventory hash,
+        # and is then dropped by every peer. Reject it rather than emit a
+        # dead object -- disseminatePubkey does the same (below).
+        if expiresTime - int(time.time()) <= 0:
+            raise APIError(
+                28, 'Invalid parameter: object has already expired')
 
         if nonce == 0:  # Let us do the POW and attach it to the front
             encryptedPayload = encryptedPayload[8:]
@@ -1613,6 +1674,15 @@ class BMRPCDispatcher(object, metaclass=CommandHandler):
             raise APIError(28, 'Invalid parameter: pubkey object too short')
         expiresTime, = unpack('>Q', payload[:8])
 
+        # An already-expired object PoWs against a floored target, is
+        # announced, and is then dropped by every peer -- wasted work and
+        # a dead inventory entry. Reject it, matching the pre-encrypted
+        # path above. (The clamp below is only for a valid object with a
+        # short but positive remaining TTL.)
+        if expiresTime - int(time.time()) <= 0:
+            raise APIError(
+                28, 'Invalid parameter: pubkey object has already expired')
+
         # Do the PoW against the *same* target the network will check
         # (protocol.isProofOfWorkSufficient): that derives the TTL from
         # the object's own expiry, so passing ttl=0 here made the target
@@ -1643,7 +1713,7 @@ class BMRPCDispatcher(object, metaclass=CommandHandler):
         try:
             objectType, pubkeyStreamNumber, _ = \
                 protocol.decodeObjectParameters(payload)
-        except (error, IndexError, ValueError):
+        except (error, IndexError, ValueError, varintDecodeError):
             raise APIError(28, 'Invalid parameter: cannot parse pubkey object')
         if objectType != protocol.OBJECT_PUBKEY:
             raise APIError(
@@ -1772,7 +1842,12 @@ class BMRPCDispatcher(object, metaclass=CommandHandler):
 
     @command('statusBar')
     def HandleStatusBar(self, message):
-        """Update GUI statusbar message"""
+        """Update GUI statusbar message.
+
+        UI-only: this enqueues a signal for an attached GUI and is a
+        no-op on a headless daemon (nothing consumes the queue), but it
+        still returns ``success`` for backward compatibility.
+        """
         queues.UISignalQueue.put(('updateStatusBar', message))
         return "success"
 
