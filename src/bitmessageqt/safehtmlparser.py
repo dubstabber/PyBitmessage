@@ -86,12 +86,26 @@ class SafeHTMLParser(HTMLParser):
         self.allow_picture = False
         self.allow_external_src = False
 
+    @staticmethod
+    def _caller_name():
+        """
+        Name of the function two frames up, i.e. whoever called the method
+        that calls this.
+
+        ``inspect.stack()`` returns the same name, but builds a record for
+        *every* frame on the stack and reads the source context of each --
+        seconds of blocked GUI thread across the two lookups this class does
+        per tag (measured: 3.3s for an 8000-tag message). Walking the one
+        frame we need is the identical answer at 1/1000th the cost.
+        """
+        return inspect.currentframe().f_back.f_back.f_code.co_name
+
     def add_if_acceptable(self, tag, attrs=None):
         """Add tag if it passes sanitisation"""
         if tag not in self.acceptable_elements:
             return
         self.sanitised += "<"
-        if inspect.stack()[1][3] == "handle_endtag":
+        if self._caller_name() == "handle_endtag":
             self.sanitised += "/"
         self.sanitised += tag
         if attrs is not None:
@@ -111,7 +125,7 @@ class SafeHTMLParser(HTMLParser):
                     #   <b class="&quot;&gt;&lt;img src=&quot;http://x&quot;&gt;">
                     # used to sanitise to a live external <img>.
                     self.sanitised += "=\"" + escape(val, quote=True) + "\""
-        if inspect.stack()[1][3] == "handle_startendtag":
+        if self._caller_name() == "handle_startendtag":
             self.sanitised += "/"
         self.sanitised += ">"
 
