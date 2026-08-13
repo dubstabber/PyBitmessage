@@ -123,7 +123,19 @@ with reproductions.
 
 ## What the lead got wrong
 
-Recorded because the corrections were the most useful output of the phase.
+Recorded because the corrections were the most useful output of the phase — and
+because **all three of the false claims share one shape**: a real measurement of
+something *adjacent* to the claim, reported as if it measured the claim.
+
+| claim | what was actually measured |
+|---|---|
+| identicon rendering "identical" at `penwidth=0` | nothing — it was reasoned, not measured; and the later "0 pixels differ" check ran against stale bytecode |
+| `QMessageBox(…, Yes, No)` renders one button | the **4-argument** overload (`buttons=Yes`, no `defaultButton`) — a different call |
+| `-t` creates "no `QApplication`" | that no *`QApplication` of mine* appeared — a `TestApp` one does |
+
+None of these were careless in the moment; each had a command and an output
+behind it. That is exactly why the pattern is worth naming: the failure is not
+"didn't check", it is "checked the neighbour".
 
 1. **The identicon parity claim was false.** The foundation commit changed the
    patch-outline pen and asserted, in a code comment *and* a commit message, that
