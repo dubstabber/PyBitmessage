@@ -652,8 +652,8 @@ class MyForm(settingsmixin.SMainWindow):
                     "May we delete it now?").arg(addressInKeysFile)
                 reply = QtWidgets.QMessageBox.question(
                     self, 'Message', displayMsg,
-                    QtWidgets.QMessageBox.StandardButton.Yes,
-                    QtWidgets.QMessageBox.StandardButton.No)
+                    QtWidgets.QMessageBox.StandardButton.Yes
+                    | QtWidgets.QMessageBox.StandardButton.No, QtWidgets.QMessageBox.StandardButton.No)
                 if reply == QtWidgets.QMessageBox.StandardButton.Yes:
                     config.remove_section(addressInKeysFile)
                     config.save()
@@ -1630,8 +1630,8 @@ class MyForm(settingsmixin.SMainWindow):
                         "this program. It is important that you back up this file. "
                         "Would you like to open the file now? "
                         "(Be sure to close Bitmessage before making any changes.)"),
-                    QtWidgets.QMessageBox.StandardButton.Yes,
-                    QtWidgets.QMessageBox.StandardButton.No)
+                    QtWidgets.QMessageBox.StandardButton.Yes
+                    | QtWidgets.QMessageBox.StandardButton.No, QtWidgets.QMessageBox.StandardButton.No)
             else:
                 reply = QtWidgets.QMessageBox.question(
                     self,
@@ -1641,7 +1641,8 @@ class MyForm(settingsmixin.SMainWindow):
                         "You may manage your keys by editing the keys.dat file stored in\n %1 \n"
                         "It is important that you back up this file. Would you like to open the file now?"
                         "(Be sure to close Bitmessage before making any changes.)").arg(state.appdata),
-                    QtWidgets.QMessageBox.StandardButton.Yes, QtWidgets.QMessageBox.StandardButton.No)
+                    QtWidgets.QMessageBox.StandardButton.Yes
+                    | QtWidgets.QMessageBox.StandardButton.No, QtWidgets.QMessageBox.StandardButton.No)
             if reply == QtWidgets.QMessageBox.StandardButton.Yes:
                 openKeysFile()
 
@@ -1651,7 +1652,7 @@ class MyForm(settingsmixin.SMainWindow):
                 self,
                 _translate("MainWindow", "Delete trash?"),
                 _translate("MainWindow", "Are you sure you want to delete all trashed messages?"),
-                QtWidgets.QMessageBox.StandardButton.Yes,
+                QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
                 QtWidgets.QMessageBox.StandardButton.No) == QtWidgets.QMessageBox.StandardButton.No:
             return
         sqlStoredProcedure('deleteandvacuume')
@@ -3836,7 +3837,8 @@ class MyForm(settingsmixin.SMainWindow):
                     "MainWindow", "Do you really want to remove this avatar?")
                 overwrite = QtWidgets.QMessageBox.question(
                     self, 'Message', displayMsg,
-                    QtWidgets.QMessageBox.StandardButton.Yes, QtWidgets.QMessageBox.StandardButton.No)
+                    QtWidgets.QMessageBox.StandardButton.Yes
+                    | QtWidgets.QMessageBox.StandardButton.No, QtWidgets.QMessageBox.StandardButton.No)
             else:
                 overwrite = QtWidgets.QMessageBox.StandardButton.No
         else:
@@ -3848,7 +3850,8 @@ class MyForm(settingsmixin.SMainWindow):
                     " Do you really want to overwrite it?")
                 overwrite = QtWidgets.QMessageBox.question(
                     self, 'Message', displayMsg,
-                    QtWidgets.QMessageBox.StandardButton.Yes, QtWidgets.QMessageBox.StandardButton.No)
+                    QtWidgets.QMessageBox.StandardButton.Yes
+                    | QtWidgets.QMessageBox.StandardButton.No, QtWidgets.QMessageBox.StandardButton.No)
             else:
                 overwrite = QtWidgets.QMessageBox.StandardButton.No
 
@@ -3912,7 +3915,8 @@ class MyForm(settingsmixin.SMainWindow):
                         "You have already set a notification sound"
                         " for this address book entry."
                         " Do you really want to overwrite it?"),
-                    QtWidgets.QMessageBox.StandardButton.Yes, QtWidgets.QMessageBox.StandardButton.No
+                    QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
+                    QtWidgets.QMessageBox.StandardButton.No
                 ) == QtWidgets.QMessageBox.StandardButton.Yes
                 if overwrite:
                     QtCore.QFile.remove(os.path.join(destdir, item))
