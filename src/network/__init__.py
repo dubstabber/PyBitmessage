@@ -1,7 +1,7 @@
 """
 Network subsystem package
 """
-from six.moves import queue
+import queue
 from .dandelion import Dandelion
 from .threads import StoppableThread
 from .multiqueue import MultiQueue

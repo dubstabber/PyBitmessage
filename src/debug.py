@@ -40,7 +40,7 @@ import logging.config
 import os
 import sys
 
-from six.moves import configparser
+import configparser
 
 import helper_startup
 import state

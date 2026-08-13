@@ -11,7 +11,7 @@ import socket
 import sys
 import time
 from struct import pack
-from six.moves import configparser
+import configparser
 
 try:
     import defaults

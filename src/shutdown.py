@@ -4,7 +4,7 @@ import os
 import threading
 import time
 
-from six.moves import queue
+import queue
 
 import state
 from debug import logger

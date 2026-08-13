@@ -73,9 +73,11 @@ import time
 from binascii import hexlify, unhexlify
 from struct import error, pack, unpack
 
-import six
-from six.moves import configparser, http_client, queue, xmlrpc_server
-from six.moves.reprlib import repr  # pylint: disable=redefined-builtin,import-error
+import configparser
+import http.client as http_client
+import queue
+import xmlrpc.server as xmlrpc_server
+from reprlib import repr  # pylint: disable=redefined-builtin
 
 import helper_inbox
 import helper_sent
@@ -182,7 +184,7 @@ class ErrorCodes(type):
     # pylint: disable=no-member
     def __new__(mcs, name, bases, namespace):
         result = super(ErrorCodes, mcs).__new__(mcs, name, bases, namespace)
-        for code in six.iteritems(mcs._CODES):
+        for code in mcs._CODES.items():
             # beware: the formatting is adjusted for list-table
             result.__doc__ += """   * - %04i
          - %s
@@ -536,8 +538,7 @@ class BMXMLRPCRequestHandler(xmlrpc_server.SimpleXMLRPCRequestHandler):
 
 
 # pylint: disable=no-self-use,no-member,too-many-public-methods
-@six.add_metaclass(CommandHandler)
-class BMRPCDispatcher(object):
+class BMRPCDispatcher(object, metaclass=CommandHandler):
     """This class is used to dispatch API commands"""
 
     # Address generation is CPU-bound (deterministic addresses hunt for a

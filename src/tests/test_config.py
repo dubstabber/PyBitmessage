@@ -3,7 +3,7 @@ Various tests for config
 """
 import unittest
 
-from six import StringIO
+from io import StringIO
 from pybitmessage.bmconfigparser import BMConfigParser
 
 test_config = """[bitmessagesettings]

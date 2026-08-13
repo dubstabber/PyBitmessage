@@ -3,8 +3,8 @@ Various tests to Enable and Disable the identity
 """
 
 import unittest
-from six import StringIO
-from six.moves import configparser
+from io import StringIO
+import configparser
 from pybitmessage.bmconfigparser import BMConfigParser
 
 

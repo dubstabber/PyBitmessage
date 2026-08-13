@@ -5,8 +5,6 @@ Testing the logger configuration
 import os
 import tempfile
 
-import six
-
 from .test_process import TestProcessProto
 
 
@@ -54,5 +52,5 @@ handlers=default
 
         self._stop_process()
         data = open(self.log_file).read()
-        six.assertRegex(self, data, self.pattern)
-        six.assertRegex(self, data, 'Loaded logger configuration')
+        self.assertRegex(data, self.pattern)
+        self.assertRegex(data, 'Loaded logger configuration')

@@ -12,9 +12,9 @@ from xml.dom.minidom import Document  # nosec B408
 
 # pylint: disable=import-error
 from defusedxml.minidom import parseString
-from six.moves import http_client as httplib
-from six.moves.urllib.parse import urlparse
-from six.moves.urllib.request import urlopen
+import http.client as httplib
+from urllib.parse import urlparse
+from urllib.request import urlopen
 
 import queues
 import state

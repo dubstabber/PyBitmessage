@@ -5,9 +5,6 @@ import os
 import re
 import time
 
-import six
-from six.moves import range
-
 from bmconfigparser import config
 
 logger = logging.getLogger('default')
@@ -59,31 +56,6 @@ time_format = config.safeGet(
 if not re.search(r'\d', time.strftime(time_format)):
     time_format = DEFAULT_TIME_FORMAT
 
-# It seems some systems lie about the encoding they use
-# so we perform comprehensive decoding tests
-elif six.PY2:
-    try:
-        # Check day names
-        for i in range(7):
-            time.strftime(
-                time_format, (0, 0, 0, 0, 0, 0, i, 0, 0)).decode(encoding)
-        # Check month names
-        for i in range(1, 13):
-            time.strftime(
-                time_format, (0, i, 0, 0, 0, 0, 0, 0, 0)).decode(encoding)
-        # Check AM/PM
-        time.strftime(
-            time_format, (0, 0, 0, 11, 0, 0, 0, 0, 0)).decode(encoding)
-        time.strftime(
-            time_format, (0, 0, 0, 13, 0, 0, 0, 0, 0)).decode(encoding)
-        # Check DST
-        time.strftime(
-            time_format, (0, 0, 0, 0, 0, 0, 0, 0, 1)).decode(encoding)
-    except Exception:  # TODO: write tests and determine exception types
-        logger.exception('Could not decode locale formatted timestamp')
-        # time_format = DEFAULT_TIME_FORMAT
-        encoding = DEFAULT_ENCODING
-
 
 def setlocale(newlocale):
     """Set the locale"""
@@ -118,8 +90,6 @@ def formatTimestamp(timestamp=None):
         except ValueError:
             timestring = time.strftime(time_format)
 
-    if six.PY2:
-        return timestring.decode(encoding)
     return timestring
 
 

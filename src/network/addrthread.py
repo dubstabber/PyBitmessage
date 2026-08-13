@@ -2,7 +2,7 @@
 Announce addresses as they are received from other hosts
 """
 import random
-from six.moves import queue
+import queue
 
 from protocol import assembleAddrMessage
 from network import addrQueue  # FIXME: init with queue

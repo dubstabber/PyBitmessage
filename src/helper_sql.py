@@ -18,7 +18,7 @@ SQLite objects can only be used from one thread.
 
 import threading
 
-from six.moves import queue
+import queue
 
 
 sqlSubmitQueue = queue.Queue()

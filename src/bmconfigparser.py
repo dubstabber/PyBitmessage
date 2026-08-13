@@ -2,13 +2,11 @@
 BMConfigParser class definition and default configuration settings
 """
 
+import configparser
 import os
 import shutil
 from datetime import datetime
 from threading import Event
-
-from six import string_types
-from six.moves import configparser
 
 try:
     import state
@@ -54,7 +52,7 @@ class BMConfigParser(SafeConfigParser):
 
     def set(self, section, option, value=None):
         if self._optcre is self.OPTCRE or value:
-            if not isinstance(value, string_types):
+            if not isinstance(value, str):
                 raise TypeError("option values must be strings")
         if not self.validate(section, option, value):
             raise ValueError("Invalid value %s" % value)

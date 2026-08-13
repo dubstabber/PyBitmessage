@@ -13,8 +13,9 @@ from binascii import hexlify, unhexlify
 from struct import pack
 from subprocess import call  # nosec
 
-from six.moves import configparser, queue
-from six.moves.reprlib import repr
+import configparser
+import queue
+from reprlib import repr
 
 import defaults
 import helper_inbox

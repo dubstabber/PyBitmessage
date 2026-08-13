@@ -111,19 +111,6 @@ PACKAGES = {
     # setuptools was checked here as a mandatory *runtime* dependency;
     # since the plugin loader moved to importlib.metadata it is a
     # build-time tool only and its entry was removed.
-    "six": {
-        "OpenBSD": "py3-six",
-        "FreeBSD": "py311-six",
-        "Debian": "python3-six",
-        "Ubuntu": "python3-six",
-        "Ubuntu 12": "python3-six",
-        "Ubuntu 20": "python3-six",
-        "Fedora": "python3-six",
-        "openSUSE": "python3-six",
-        "Guix": "python-six",
-        "Gentoo": "dev-python/six",
-        "optional": False,
-    }
 }
 
 

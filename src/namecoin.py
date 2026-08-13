@@ -9,7 +9,7 @@ import os
 import socket
 import sys
 
-from six.moves import http_client as httplib
+import http.client as httplib
 
 import defaults
 from addresses import decodeAddress

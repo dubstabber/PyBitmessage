@@ -5,8 +5,7 @@ import time
 import unittest
 from binascii import unhexlify
 
-import six
-from six.moves import queue
+import queue
 
 from .partial import TestPartialRun
 from .samples import (
@@ -123,8 +122,8 @@ class TestAddressGenerator(TestPartialRun):
         self.command_queue.put((
             'createRandomAddress', 4, 1, 'test_random', 1, '', False, 0, 0))
         addr = self.return_queue.get()
-        six.assertRegex(self, addr, r'^BM-')
-        six.assertRegex(self, addr[3:], r'[a-zA-Z1-9]+$')
+        self.assertRegex(addr, r'^BM-')
+        self.assertRegex(addr[3:], r'[a-zA-Z1-9]+$')
         self.assertLessEqual(len(addr[3:]), 40)
 
         self.assertEqual(

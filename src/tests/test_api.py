@@ -8,8 +8,7 @@ import time
 from binascii import hexlify
 
 import psutil
-import six
-from six.moves import xmlrpc_client  # nosec
+import xmlrpc.client as xmlrpc_client  # nosec
 
 from .samples import (
     sample_deterministic_addr3, sample_deterministic_addr4, sample_seed,
@@ -174,29 +173,29 @@ class TestAPI(TestAPIProto):
         self.assertEqual(
             self.api.getDeterministicAddress(self._seed, 3, 1),
             sample_deterministic_addr3)
-        six.assertRegex(
-            self, self.api.getDeterministicAddress(self._seed, 2, 1),
+        self.assertRegex(
+            self.api.getDeterministicAddress(self._seed, 2, 1),
             r'^API Error 0002:')
 
         # This is here until the streams will be implemented
-        six.assertRegex(
-            self, self.api.getDeterministicAddress(self._seed, 3, 2),
+        self.assertRegex(
+            self.api.getDeterministicAddress(self._seed, 3, 2),
             r'API Error 0003:')
-        six.assertRegex(
-            self, self.api.createDeterministicAddresses(self._seed, 1, 4, 2),
+        self.assertRegex(
+            self.api.createDeterministicAddresses(self._seed, 1, 4, 2),
             r'API Error 0003:')
 
-        six.assertRegex(
-            self, self.api.createDeterministicAddresses('', 1),
+        self.assertRegex(
+            self.api.createDeterministicAddresses('', 1),
             r'API Error 0001:')
-        six.assertRegex(
-            self, self.api.createDeterministicAddresses(self._seed, 1, 2),
+        self.assertRegex(
+            self.api.createDeterministicAddresses(self._seed, 1, 2),
             r'API Error 0002:')
-        six.assertRegex(
-            self, self.api.createDeterministicAddresses(self._seed, 0),
+        self.assertRegex(
+            self.api.createDeterministicAddresses(self._seed, 0),
             r'API Error 0004:')
-        six.assertRegex(
-            self, self.api.createDeterministicAddresses(self._seed, 1000),
+        self.assertRegex(
+            self.api.createDeterministicAddresses(self._seed, 1000),
             r'API Error 0005:')
 
         addresses = json.loads(
@@ -210,8 +209,8 @@ class TestAPI(TestAPIProto):
     def test_create_random_address(self):
         """API command 'createRandomAddress': basic BM-address validation"""
         addr = self._add_random_address('random_1')
-        six.assertRegex(self, addr, r'^BM-')
-        six.assertRegex(self, addr[3:], r'[a-zA-Z1-9]+$')
+        self.assertRegex(addr, r'^BM-')
+        self.assertRegex(addr[3:], r'[a-zA-Z1-9]+$')
         # Whitepaper says "around 36 character"
         self.assertLessEqual(len(addr[3:]), 40)
         self.assertEqual(self.api.deleteAddress(addr), 'success')
@@ -327,8 +326,8 @@ class TestAPI(TestAPIProto):
             json.loads(self.api.listBlacklistEntries()).get('addresses'), [])
 
         # Only two kinds - black and white
-        six.assertRegex(
-            self, self.api.setBlackWhitelistKind('yellow'),
+        self.assertRegex(
+            self.api.setBlackWhitelistKind('yellow'),
             r'^API Error 0028:')
         # Change kind
         self.api.setBlackWhitelistKind('white')
@@ -459,7 +458,7 @@ class TestAPI(TestAPIProto):
             self.assertEqual(self.api.enableAddress(addr, False), 'success')
             result = self.api.sendBroadcast(
                 addr, base64.encodestring('test_subject'), msg)
-            six.assertRegex(self, result, r'^API Error 0014:')
+            self.assertRegex(result, r'^API Error 0014:')
         finally:
             self.assertEqual(self.api.deleteAddress(addr), 'success')
 
@@ -468,7 +467,7 @@ class TestAPI(TestAPIProto):
         result = self.api.sendBroadcast(
             'BM-GtovgYdgs7qXPkoYaRgrLFuFKz1SFpsw',
             base64.encodestring('test_subject'), msg)
-        six.assertRegex(self, result, r'^API Error 0013:')
+        self.assertRegex(result, r'^API Error 0013:')
 
     def test_chan(self):
         """Testing chan creation/joining"""
@@ -483,7 +482,7 @@ class TestAPI(TestAPIProto):
             self.assertEqual(self.api.joinChan(self._seed, addr), 'success')
             self.assertEqual(self.api.leaveChan(addr), 'success')
         # Joining with wrong address should fail
-        six.assertRegex(
-            self, self.api.joinChan(self._seed, 'BM-2cWzSnwjJ7yRP3nLEW'),
+        self.assertRegex(
+            self.api.joinChan(self._seed, 'BM-2cWzSnwjJ7yRP3nLEW'),
             r'^API Error 0008:'
         )

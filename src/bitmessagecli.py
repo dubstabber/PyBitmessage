@@ -20,8 +20,8 @@ import os
 import socket
 import sys
 import time
-from six.moves import input as raw_input
-from six.moves import xmlrpc_client as xmlrpclib
+raw_input = input
+import xmlrpc.client as xmlrpclib
 
 import ntpath
 from bmconfigparser import config

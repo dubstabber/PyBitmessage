@@ -40,7 +40,6 @@ Returns an instance of :class:`QPixmap` which have generated identicon image.
 ``size`` specifies `patch size`. Generated image size is 3 * ``size``.
 """
 
-from six.moves import range
 
 try:
     from PyQt5 import QtCore, QtGui

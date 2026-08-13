@@ -6,7 +6,8 @@ import time
 from binascii import hexlify, unhexlify
 from struct import pack
 
-from six.moves import queue, xmlrpc_client
+import queue
+import xmlrpc.client as xmlrpc_client
 
 from pybitmessage import protocol
 from pybitmessage.highlevelcrypto import calculateInventoryHash

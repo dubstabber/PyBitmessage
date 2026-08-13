@@ -19,8 +19,6 @@ dependencies = [
     # security control on the network-facing XML parsers (api.py, upnp.py);
     # promoted from the old 'xml' extra
     "defusedxml>=0.7.1",
-    # TRANSITIONAL: py2-straddle helper, scheduled for removal in Phase 4
-    "six>=1.16",
 ]
 classifiers = [
     "Operating System :: OS Independent",

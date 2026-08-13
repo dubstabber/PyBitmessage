@@ -9,7 +9,7 @@
 > as background), and `phase-N-report.md` files are *history* — what each phase
 > actually did and what its review found. This file is the *future*.
 >
-> Last updated: 2026-08-12, during Phase 4.
+> Last updated: 2026-08-13, during Phase 4.
 
 ## Goals, in priority order
 
@@ -42,8 +42,8 @@
 ## Current state (Phase 4 in progress)
 
 Phases 0 (boot), 1 (crypto/PoW), 2 (wire/TLS/codec) and 3 (dependencies,
-packaging, uv) are complete and committed. Phase 4 is underway: 4.1, 4.5, 4.6
-and 4.7 are done. Regression suite: **377 passed, 1 xfailed** (plus 5 opt-in
+packaging, uv) are complete and committed. Phase 4 is underway: 4.1, 4.2, 4.5,
+4.6 and 4.7 are done. Regression suite: **377 passed, 1 xfailed** (plus 5 opt-in
 Tor tests and 2 slow daemon tests) on Python 3.14.6 / OpenSSL 3.5.7.
 
 **The headline result: a full message round trip between two separate nodes
@@ -92,8 +92,8 @@ podman build -t pybm . && podman run -d --name pybm pybm && podman stop pybm
 
 ## Phase 4 — API hardening, py2 removal, real-network proof
 
-Each item is commit-sized and independently verifiable. **4.1, 4.5, 4.6 and
-4.7 are done**; 4.2, 4.3 and 4.4 remain.
+Each item is commit-sized and independently verifiable. **4.1, 4.2, 4.5, 4.6
+and 4.7 are done**; 4.3 and 4.4 remain.
 
 **4.1 API hardening.** ✅ *Done.* Landed with more than planned, because
 driving the API of a running daemon showed the encoding layer was broken
@@ -146,18 +146,23 @@ Still open from that sweep, in rough order:
   `receivedTime` is a JSON string while sent `lastActionTime` is a number;
   `statusBar` is a no-op on a daemon with no UI.
 
-**4.2 Drop `six` and every PY2 branch** (38 files; heaviest is
-`six.moves.queue` in 14 files). Mechanical, so it lands as its own reviewable
-commit series. Most of it is a whole-line import rewrite
-(`six.moves.queue` → `queue`, `six.moves.configparser` → `configparser`,
-`six.moves.reprlib` → `reprlib`, the urllib/http/xmlrpc moves, `range`), but
-four things need a human: `six.iteritems`/`itervalues` calls that span lines
-(`api.py`, `bitmessageqt/`), the `@six.add_metaclass` decorator on
-`APIError`, the two `six.PY2` branches in `l10n.py`, and the
-`six.assertRegex(self, ...)` shims in `src/tests/`. A naive regex pass gets
-the first group right and quietly corrupts the rest — do the four by hand.
-*Acceptance:* `grep -rn "six\|PY2" src/` is empty except in comments; suite
-green; daemon boots.
+**4.2 Drop `six` and every PY2 branch.** ✅ *Done.* 39 files: a scripted
+whole-line import rewrite for the mechanical majority (`six.moves.queue` →
+`queue`, `configparser`, `reprlib`, the urllib/http/xmlrpc moves, `range`) plus
+the bounded `six.assertRegex(self, …)` → `self.assertRegex(…)` test shims, and
+the by-hand cases the plan flagged: `six.iteritems`/`itervalues` (incl. the
+multi-line `settings.py` loop and the nested-paren `__init__.py` `sum(...)`),
+the `@six.add_metaclass(CommandHandler)` decorator (it was on `BMRPCDispatcher`,
+not `APIError`), the two `six.PY2` branches in `l10n.py`, and `string_types` →
+`str`. `six` is gone from `pyproject.toml`, the lockfile, and the devcontainer.
+`grep -rn "six\|PY2" src/` is empty; suite still 377/1; flake8 + pycodestyle +
+bandit clean; daemon boots `-t` (exit 0, 58 API handlers registered). A 3-lens
+adversarial review of the diff (import-mapping, semantic parity, completeness)
+verified zero defects. Follow-ups left out to keep the commit focused: the
+`.devcontainer` still installs `python2.7`/`python-setuptools`; `packages/*`
+still carry py2-era `six` (deferred build recipes); and `class_smtpDeliver`'s
+`email_mime_text(...)` call was translated faithfully to the module import and
+so keeps its latent pre-existing bug (tracked in the backlog table).
 
 **4.3 Fix `src/tests/core.py`** py2-isms (`import Queue`, `itervalues`) and the
 mockbm materialized symlinks. Today the in-process core suite silently

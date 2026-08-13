@@ -6,9 +6,8 @@ SMTP client thread for delivering emails
 import smtplib
 from email.header import Header
 
-from six.moves import email_mime_text
-# pylint: disable=import-error
-from six.moves.urllib import parse as urlparse
+import email.mime.text as email_mime_text
+import urllib.parse as urlparse
 
 import queues
 import state

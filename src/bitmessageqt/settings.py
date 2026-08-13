@@ -6,7 +6,6 @@ import os
 import sys
 import tempfile
 
-import six
 from PyQt4 import QtCore, QtGui  # pylint: disable=import-error
 
 import debug
@@ -173,10 +172,8 @@ class SettingsDialog(QtGui.QDialog):
         self.comboBoxProxyTypeChanged(self.comboBoxProxyType.currentIndex())
 
         if self._proxy_type:
-            for node, info in six.iteritems(
-                    knownnodes.knownNodes.get(
-                    min(connectionpool.pool.streams), [])
-            ):
+            for node, info in knownnodes.knownNodes.get(
+                    min(connectionpool.pool.streams), []).items():
                 if (
                         node.host.endswith('.onion') and len(node.host) > 22
                         and not info.get('self')

@@ -3,7 +3,7 @@
 import threading
 import time
 
-from six.moves import queue
+import queue
 
 
 class ObjectProcessorQueue(queue.Queue):

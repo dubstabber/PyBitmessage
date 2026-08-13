@@ -10,7 +10,7 @@ import threading
 import time
 
 # pylint: disable=import-error,redefined-builtin
-from six.moves.reprlib import repr
+from reprlib import repr
 
 try:
     import helper_sql

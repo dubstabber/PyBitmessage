@@ -5,7 +5,8 @@ A thread for creating addresses
 import time
 from binascii import hexlify
 
-from six.moves import configparser, queue
+import configparser
+import queue
 # pylint: disable=import-error
 import defaults
 import highlevelcrypto

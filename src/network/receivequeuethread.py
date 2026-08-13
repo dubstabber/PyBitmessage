@@ -4,7 +4,7 @@ Process data incoming from network
 import errno
 import socket
 
-from six.moves import queue
+import queue
 
 from network.advanceddispatcher import UnknownStateError
 from network import receiveDataQueue

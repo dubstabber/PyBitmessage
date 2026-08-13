@@ -4,7 +4,7 @@ Thread to send inv annoucements
 import random
 from time import time
 
-from six.moves import queue
+import queue
 
 import addresses
 import protocol

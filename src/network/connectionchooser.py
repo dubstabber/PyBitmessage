@@ -6,7 +6,7 @@ import logging
 import random
 import time
 
-from six.moves import queue
+import queue
 
 from . import knownnodes
 import protocol

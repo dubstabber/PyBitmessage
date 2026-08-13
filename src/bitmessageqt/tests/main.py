@@ -4,7 +4,7 @@ import sys
 import unittest
 
 from PyQt4 import QtCore, QtGui
-from six.moves import queue
+import queue
 
 import bitmessageqt
 from bitmessageqt import _translate, config, queues

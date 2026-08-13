@@ -5,7 +5,7 @@ Elements are added into a random subqueue, and retrieval rotates
 import random
 from collections import deque
 
-from six.moves import queue
+import queue
 
 
 class MultiQueue(queue.Queue):
