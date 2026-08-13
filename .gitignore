@@ -38,3 +38,8 @@ desktop/icons/
 # keys.dat holds private keys; pathmagic chdirs to src/, so a test run
 # or a stray daemon can drop one here. Never commit it.
 keys.dat
+
+debug-output.txt
+
+# local upstream 0.6 checkout kept for side-by-side comparison; never commit it
+PyBitmessage-0.6-reference/
