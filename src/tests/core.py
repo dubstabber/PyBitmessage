@@ -3,7 +3,6 @@ Tests for core and those that do not work outside
 (because of import error for example)
 """
 
-import atexit
 import os
 import pickle  # nosec
 import queue
@@ -416,11 +415,26 @@ def run():
             suite.addTests(loader.loadTestsFromModule(tests))
         except ImportError:
             pass
+    # Qt's own offscreen platform plugin, not Xvfb: it needs no X server
+    # and no process to reap. This must be set before the GUI tests build
+    # a QApplication; src/bitmessageqt/tests/conftest.py does the same for
+    # the pytest runner.
+    #
+    # The Xvfb path this replaces was a silent trap. `import
+    # bitmessageqt.tests` used to fail (PyQt4 was uninstallable), so
+    # Xvfb was None and the block below never ran. Installing the qt
+    # extra made the import succeed, so xvfbwrapper's Xvfb became truthy
+    # and vdisplay.start() raised FileNotFoundError on any host without
+    # the Xvfb *binary* -- into the keep_exc hook installed just below,
+    # which prints nothing. With sqlThread non-daemon, the process then
+    # never exited: `bitmessagemain.py -t` produced no output, no
+    # traceback and no exit code, and had to be killed. CI has Xvfb
+    # installed, so it would have passed there.
+    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
     try:
         import bitmessageqt.tests
-        from xvfbwrapper import Xvfb
     except ImportError:
-        Xvfb = None
+        pass
     else:
         qt_tests = loader.loadTestsFromModule(bitmessageqt.tests)
         suite.addTests(qt_tests)
@@ -431,8 +445,4 @@ def run():
 
     sys.excepthook = keep_exc
 
-    if Xvfb:
-        vdisplay = Xvfb(width=1024, height=768)
-        vdisplay.start()
-        atexit.register(vdisplay.stop)
     return unittest.TextTestRunner(verbosity=2).run(suite)
