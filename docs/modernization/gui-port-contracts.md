@@ -179,6 +179,10 @@ QtGui.QIcon.Normal        -> QtGui.QIcon.Mode.Normal
 QtGui.QIcon.Selected      -> QtGui.QIcon.Mode.Selected
 QtGui.QIcon.Off           -> QtGui.QIcon.State.Off
 QtGui.QImage.Format_ARGB32-> QtGui.QImage.Format.Format_ARGB32
+QtGui.QImage.Format_RGB16 -> QtGui.QImage.Format.Format_RGB16
+QtCore.Qt.white / Qt.black-> QtCore.Qt.GlobalColor.white / .black
+QtCore.Qt.AlignVCenter    -> QtCore.Qt.AlignmentFlag.AlignVCenter
+QtGui.QFont.Weight.Bold   -> pass the ENUM to setWeight(), never the int 75
 QtGui.QPalette.Active     -> QtGui.QPalette.ColorGroup.Active
 QtGui.QPalette.Inactive   -> QtGui.QPalette.ColorGroup.Inactive
 QtGui.QPalette.Disabled   -> QtGui.QPalette.ColorGroup.Disabled
@@ -187,7 +191,19 @@ QtGui.QTextCursor.End         -> QtGui.QTextCursor.MoveOperation.End
 QtGui.QTextCursor.MoveAnchor  -> QtGui.QTextCursor.MoveMode.MoveAnchor
 QtGui.QValidator.Acceptable   -> QtGui.QValidator.State.Acceptable
 QtGui.QValidator.Intermediate -> QtGui.QValidator.State.Intermediate
+
+QtNetwork.QLocalSocket.ConnectionRefusedError
+    -> QtNetwork.QLocalSocket.LocalSocketError.ConnectionRefusedError
+QtGui.QSystemTrayIcon.showMessage(title, msg, 1, 2000)
+    -> QtWidgets.QSystemTrayIcon.showMessage(
+           title, msg, QtWidgets.QSystemTrayIcon.MessageIcon.Information, 2000)
+       # the 3rd argument is now a scoped enum; a bare int is REJECTED
 ```
+
+Still fine in Qt6, in case a parcel assumed otherwise (verified):
+`QToolBar.addAction(text, callable)` and `QMenu.addAction(text, callable)` both
+survive, and the Contract-1.9 grandparent skip constructs correctly on a
+`QMainWindow` subclass.
 
 **Combining flags** still works (`Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled`)
 and yields the flag type. Comparing an int to a scoped enum is **False** in
@@ -252,6 +268,55 @@ Rules:
 | `QApplication.translate(ctx, txt, None, QApplication.UnicodeUTF8)` | `QApplication.translate(ctx, txt)` |
 | `item.setTextColor(color)` on a **`QTableWidgetItem`** | `item.setForeground(color)` (takes a `QColor` directly). *`QTextEdit.setTextColor` still exists — this is the item-view one only.* |
 | `header.setResizeMode(...)` | `header.setSectionResizeMode(...)` |
+| `event.orientation()` / `event.delta()` on a `QWheelEvent` | `event.angleDelta().y()` (non-zero ⇒ vertical; sign ⇒ direction) |
+| `url.hasQueryItem(k)` / `url.queryItemValue(k)` | `QtCore.QUrlQuery(url).hasQueryItem(k)` / `.queryItemValue(k, QtCore.QUrl.ComponentFormattingOption.FullyDecoded)` — the formatting option is needed to match Qt4's percent-decoded return |
+| `def __init__(self, parent=0)` | `parent=None`. **`0` is a hard `TypeError`** in PyQt6 (`argument 1 has unexpected type 'int'`), not a silent no-op |
+| bare `QApplication.translate(...).arg(...)` | `tr._translate(...).arg(...)` — only `_translate` returns the `.arg()`-capable `TranslatedString` (Contract 6); the bare Qt call returns a plain `str` and `.arg()` is an `AttributeError` |
+
+#### `QMessageBox.question(parent, title, text, Yes, No)` — a Yes-only dialog
+
+*(found by widgets-core, independently reproduced)*
+
+Qt4 had a two-button overload `(parent, title, text, button0, button1)`. Qt6's
+signature is `(parent, title, text, buttons, defaultButton)`, so the literal port
+of the Qt4 call passes **`buttons=Yes`, `defaultButton=No`** and renders a dialog
+with a **single Yes button and no escape button** — the user cannot decline.
+Verified:
+
+```
+buttons=Yes      -> ['&Yes']          escapeButton() -> None
+buttons=Yes|No   -> ['&Yes', '&No']
+```
+
+This silently converts every confirmation prompt — including destructive ones
+("are you sure you want to delete…") — into an acknowledgement. Correct form:
+
+```python
+QtWidgets.QMessageBox.question(
+    self, title, text,
+    QtWidgets.QMessageBox.StandardButton.Yes
+    | QtWidgets.QMessageBox.StandardButton.No,
+    QtWidgets.QMessageBox.StandardButton.No)   # defaultButton
+```
+
+**Grep every `QMessageBox.question`/`warning`/`critical` call in your parcel.**
+
+#### `QFont.setWeight(<int>)` — a silent rescale
+
+*(found by periphery, independently reproduced)*
+
+Qt4's weight scale was 0–99 (`Bold == 75`); Qt6's is 1–1000 (`Bold == 700`).
+PyQt6 **accepts a bare int without error**, so `setWeight(75)` ports "cleanly"
+and renders near-Thin. Worse, it *clears* a preceding `setBold(True)`:
+
+```
+setBold(True); setWeight(75)                  -> weight=75  bold=False
+setBold(True); setWeight(QFont.Weight.Bold)   -> weight=700 bold=True
+```
+
+Always pass the scoped enum. Unlike every other row in the enum table this one is
+a **silent divergence, not an `AttributeError`** — the only `setWeight` in the
+tree was `plugins/menu_qrcode.py:50`.
 
 #### `QValidator.validate()` reimplementations — a process-abort, not an exception
 
@@ -325,6 +390,7 @@ implementation and gets `.arg()` (Contract 6) for free.
 | `from urlparse import urlparse` | `from urllib.parse import urlparse` |
 | `.iteritems()` / `.itervalues()` | `.items()` / `.values()` |
 | `xrange(...)` | `range(...)` |
+| `int / int` used as floor division | `int // int`. **Silent, not a crash** — `pointSize() * 100 / defaultFontPointSize` now yields a float and renders "Zoom level 108.333%". Audit every `/` whose operands are integers. |
 | `super(SomeQtClass, self).__init__()` used as a *grandparent* skip | see §1.8 |
 
 **Which values are already `str` in this codebase** (do not re-decode them):
@@ -676,6 +742,24 @@ from bitmessageqt.yourmodule import YourDialog
 d = YourDialog(); print('constructed', d)
 PY
 ```
+
+### Testing traps — a green test that proves nothing
+
+*(found by widgets-core)*
+
+- **`QAbstractScrollArea` subclasses receive input on their `viewport()`, not
+  themselves.** `MessageView` is one. Sending a synthetic `QMouseEvent`/
+  `QWheelEvent` to the widget **never enters `mousePressEvent`** — Qt routes real
+  input through `viewportEvent()`. `sendEvent` returns normally and the event is
+  accepted, so a test with a weak assertion **passes while exercising nothing**.
+  Deliver to `view.viewport()`, and assert the observable effect (a mode actually
+  toggled), never just "no exception".
+- **`resizeEvent` sees the viewport width, not the widget width** (498 for a
+  500 px widget). Assert a range, not equality.
+- **Qt virtuals whose *return type* changed only fail when Qt calls them.**
+  Calling an override from Python proves nothing — see the `QValidator.validate()`
+  abort above. Drive them through Qt: `document().resource(...)`,
+  `wizard.next()`, a real `QTimerEvent`, an actual `resize()`.
 
 ### Lint note
 
