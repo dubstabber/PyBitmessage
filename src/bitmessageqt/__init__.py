@@ -1240,44 +1240,53 @@ class MyForm(settingsmixin.SMainWindow):
         unreadOnly=False
     ):
         """Load messages from database file"""
+        # The restores below MUST be in a finally. An exception anywhere in
+        # between leaves setUpdatesEnabled(False) in force for the rest of
+        # the process, and because debug.py installs a sys.excepthook the
+        # exception is logged rather than raised -- so the user sees a
+        # permanently frozen panel that keeps painting whatever was last
+        # drawn there, with no crash and no clue. That is exactly what a
+        # single unloadable msgid did.
         tableWidget.setUpdatesEnabled(False)
         tableWidget.setSortingEnabled(False)
-        tableWidget.setRowCount(0)
+        try:
+            tableWidget.setRowCount(0)
 
-        if folder == 'sent':
-            self.loadSent(tableWidget, account, where, what)
-            return
+            if folder == 'sent':
+                self.loadSent(tableWidget, account, where, what)
+                return
 
-        if tableWidget == self.ui.tableWidgetInboxSubscriptions:
-            xAddress = "fromaddress"
-            if not what:
-                where = _translate("MainWindow", "To")
-                what = str_broadcast_subscribers
-        else:
-            xAddress = "toaddress"
-        if account is not None:
-            tableWidget.setColumnHidden(0, True)
-            tableWidget.setColumnHidden(1, False)
-        else:
-            tableWidget.setColumnHidden(0, False)
-            tableWidget.setColumnHidden(1, False)
+            if tableWidget == self.ui.tableWidgetInboxSubscriptions:
+                xAddress = "fromaddress"
+                if not what:
+                    where = _translate("MainWindow", "To")
+                    what = str_broadcast_subscribers
+            else:
+                xAddress = "toaddress"
+            if account is not None:
+                tableWidget.setColumnHidden(0, True)
+                tableWidget.setColumnHidden(1, False)
+            else:
+                tableWidget.setColumnHidden(0, False)
+                tableWidget.setColumnHidden(1, False)
 
-        queryreturn = helper_search.search_sql(
-            xAddress, account, folder, where, what, unreadOnly)
+            queryreturn = helper_search.search_sql(
+                xAddress, account, folder, where, what, unreadOnly)
 
-        for row in queryreturn:
-            toAddress, fromAddress, subject, _, msgid, received, read = row
-            MyForm.addMessageListItemInbox(
-                tableWidget, toAddress, fromAddress, subject,
-                msgid, received, read)
+            for row in queryreturn:
+                toAddress, fromAddress, subject, _, msgid, received, read = row
+                MyForm.addMessageListItemInbox(
+                    tableWidget, toAddress, fromAddress, subject,
+                    msgid, received, read)
 
-        tableWidget.horizontalHeader().setSortIndicator(
-            3, QtCore.Qt.SortOrder.DescendingOrder)
-        tableWidget.setSortingEnabled(True)
-        tableWidget.selectRow(0)
-        tableWidget.horizontalHeaderItem(3).setText(
-            _translate("MainWindow", "Received"))
-        tableWidget.setUpdatesEnabled(True)
+            tableWidget.horizontalHeader().setSortIndicator(
+                3, QtCore.Qt.SortOrder.DescendingOrder)
+            tableWidget.selectRow(0)
+            tableWidget.horizontalHeaderItem(3).setText(
+                _translate("MainWindow", "Received"))
+        finally:
+            tableWidget.setSortingEnabled(True)
+            tableWidget.setUpdatesEnabled(True)
 
     # create application indicator
     def appIndicatorInit(self, _app):

@@ -478,8 +478,28 @@ class MessageList_TimeWidget(BMTableWidgetItem):
 
     def __init__(self, label=None, unread=False, timestamp=None, msgid=b''):
         super(MessageList_TimeWidget, self).__init__(label, unread)
-        self.setData(
-            QtCore.Qt.ItemDataRole.UserRole, QtCore.QByteArray(msgid))
+        # Store the msgid EXACTLY as the database handed it over: no
+        # QByteArray wrapper, no coercion.
+        #
+        # `msgid blob` is a SQLite *affinity*, not a constraint, and a real
+        # profile holds both storage classes -- found on a user's inbox
+        # with 4 BLOB rows and 4 TEXT rows. QByteArray() rejects str
+        # outright, which was the visible crash; but coercing to bytes
+        # would be worse than crashing, because the value goes straight
+        # back into `WHERE msgid = ?` and SQLite does not equate BLOB to
+        # TEXT. Measured on that profile (sqlite 3.51.2):
+        #
+        #   text row, queried as-is (str)     -> matches its own row
+        #   text row, coerced to bytes        -> matches the BLOB row
+        #                                        i.e. the WRONG message
+        #   and on a DB without that duplicate:
+        #   text row, coerced to bytes        -> matches nothing at all
+        #
+        # So coercion silently trashes/marks/replies-to the wrong message,
+        # or silently does nothing. PyQt6 round-trips an arbitrary Python
+        # object through item data unchanged, so preserving the type is
+        # both the simplest option and the only correct one.
+        self.setData(QtCore.Qt.ItemDataRole.UserRole, msgid)
         self.setData(TimestampRole, int(timestamp))
 
     def __lt__(self, other):
@@ -494,9 +514,11 @@ class MessageList_TimeWidget(BMTableWidgetItem):
         if role == TimestampRole:
             return int(data)
         if role == QtCore.Qt.ItemDataRole.UserRole:
-            # bytes(), not str(): str(QByteArray) is its b'...' repr, and
-            # this value is a msgid that goes back into SQL queries.
-            return bytes(data)
+            # Hand the msgid back in the type it was stored with -- see
+            # __init__. Coercing it here (to bytes, or to str) would make
+            # `WHERE msgid = ?` stop matching rows of the other storage
+            # class, turning trash/read/reply into silent no-ops.
+            return data
         return data
 
 

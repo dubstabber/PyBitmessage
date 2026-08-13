@@ -7,11 +7,18 @@ fed to ``sqlQuery``/``sqlExecute`` by the main window to delete, move and
 mark messages read.  Two things about it changed with the port and both
 fail *silently* if they regress:
 
-* ``QByteArray(str)`` is a ``TypeError`` in PyQt6, so the default msgid
-  had to become ``b''``;
-* ``str(QByteArray)`` yields the ``"b'...'"`` *repr*, not the bytes.  A
-  msgid mangled that way still looks plausible in a debugger and simply
-  matches no row -- the exact bug class Phase 4.8 swept out of the API.
+* ``QByteArray(str)`` is a ``TypeError`` in PyQt6 -- and a real user's
+  inbox turned out to hold **both** storage classes (4 BLOB rows and 4
+  TEXT rows), because ``msgid blob`` is a SQLite affinity, not a
+  constraint.  That ``TypeError`` aborted ``loadMessagelist`` between
+  ``setUpdatesEnabled(False)`` and its restore, so the message panel
+  froze and kept repainting stale content.
+* The value must come back **in the type it was stored with**.  Coercing
+  it is worse than crashing: measured on that profile, a TEXT msgid
+  coerced to bytes matches the *BLOB duplicate* -- the wrong message --
+  and on a database without such a duplicate it matches nothing at all.
+  Either way trash / mark-read / reply silently act on the wrong row or
+  no row, the exact bug class Phase 4.8 swept out of the API.
 
 ``TimestampRole`` is asserted to be an ``int`` for the same reason: the
 ``<`` overload sorts the Received column with it, and comparing an int
@@ -48,6 +55,21 @@ class TestMessageListTimeWidget(unittest.TestCase):
         stored = item.data(QtCore.Qt.ItemDataRole.UserRole)
         self.assertIsInstance(stored, bytes)
         self.assertEqual(stored, SAMPLE_MSGID)
+
+    def test_msgid_str_is_preserved_not_coerced(self):
+        """A TEXT-stored msgid must survive as the identical str.
+
+        The real defect: QByteArray(str) raised, killing the whole
+        message list. The tempting fix -- encode it to bytes -- is worse,
+        because SQLite does not equate BLOB to TEXT, so the value would
+        match the wrong row or no row when it goes back into SQL.
+        """
+        legacy = '27e644765a3e4b2e973ee7ccf958ea20'   # from a real inbox
+        item = foldertree.MessageList_TimeWidget(
+            'label', False, 1600000000, legacy)
+        stored = item.data(QtCore.Qt.ItemDataRole.UserRole)
+        self.assertIsInstance(stored, str)
+        self.assertEqual(stored, legacy)
 
     def test_msgid_is_not_stringified(self):
         """str(QByteArray) is the b'...' repr; that must never leak out.
