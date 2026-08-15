@@ -176,6 +176,22 @@ class objectProcessor(threading.Thread):
 
         if not host:
             return
+        # The port is a bare varint straight off the wire, so a peer can
+        # pick anything up to 2**64-1. Nothing downstream re-checks it:
+        # addKnownNode validates only the stream and maxnodes, and
+        # checkObjectByType has no case for OBJECT_ONIONPEER at all. A
+        # poisoned port reaches socket.connect_ex, which raises
+        # OverflowError -- not an OSError, so it escapes the
+        # `except socket.error` in connectionpool.loop() and permanently
+        # kills the Asyncore thread -- and protocol.assembleAddrMessage,
+        # where pack('>H', port) kills whichever connection sampled it.
+        # Phase 4.5 hardened checkIPAddress against this same payload's
+        # host field; the port on it was left alone.
+        if not 0 < port <= 65535:
+            logger.warning(
+                'Ignoring onionpeer object for %s: port %i is out of range',
+                host, port)
+            return
         peer = Peer(host, port)
         with knownnodes.knownNodesLock:
             # FIXME: adjust expirestime

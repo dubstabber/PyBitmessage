@@ -74,6 +74,17 @@ def json_serialize_knownnodes(output):
     json.dump(_serialized, output, indent=4)
 
 
+def is_valid_port(port):
+    """
+    A port that a socket will actually accept.
+
+    ``bool`` is excluded deliberately: it is an ``int`` subclass, so
+    ``True`` would otherwise pass and become port 1.
+    """
+    return isinstance(port, int) and not isinstance(port, bool) \
+        and 0 < port <= 65535
+
+
 def json_deserialize_knownnodes(source):
     """
     Read JSON from source and make knownnodes dict
@@ -82,7 +93,20 @@ def json_deserialize_knownnodes(source):
     for node in json.load(source):
         peer = node['peer']
         info = node['info']
-        peer = Peer(str(peer['host']), peer.get('port', 8444))
+        # knownnodes.dat is attacker-influenced: every onionpeer object the
+        # network relays can add an entry, and until Phase 6.4 the port on
+        # one was unvalidated. Drop anything unusable on load so a cache
+        # poisoned by an older build heals on the next restart instead of
+        # persisting to the 28-day age-out. JSON also carries no type
+        # discipline, so a string or null where an int belongs must not
+        # become a Peer that later explodes inside struct.pack.
+        port = peer.get('port', 8444)
+        if not is_valid_port(port):
+            logger.warning(
+                'Dropping known node %s: port %r is not usable',
+                peer.get('host'), port)
+            continue
+        peer = Peer(str(peer['host']), port)
         knownNodes[node['stream']][peer] = info
         default_nodes = (
             TESTNET_NODES if config.safeGetBoolean('bootstrap', 'testnet')

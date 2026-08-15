@@ -5,6 +5,7 @@ import errno
 import logging
 import re
 import socket
+import struct
 import sys
 import time
 import random
@@ -368,6 +369,22 @@ class BMConnectionPool(object):
                     except socket.error as e:
                         if e.errno == errno.ENETUNREACH:
                             continue
+                    except (OverflowError, ValueError, struct.error) as e:
+                        # Defence in depth for a malformed peer. socket.error
+                        # is OSError, and none of these are: connect_ex on an
+                        # out-of-range port raises OverflowError, and
+                        # pack('>H', port) raises struct.error. Either one
+                        # escaping here reaches BMNetworkThread.run, which
+                        # re-raises -- so a single bad entry in knownnodes.dat
+                        # permanently ended the Asyncore thread while the
+                        # process stayed up and kept answering the API.
+                        # processonion and json_deserialize_knownnodes now
+                        # reject such ports; this makes it survivable even if
+                        # one arrives by a route nobody has thought of.
+                        logger.warning(
+                            'Skipping unusable peer %s: %s', chosen, e)
+                        knownnodes.decreaseRating(chosen)
+                        continue
 
                     self._lastSpawned = time.time()
         else:
