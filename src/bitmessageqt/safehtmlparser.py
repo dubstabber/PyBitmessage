@@ -43,6 +43,18 @@ class SafeHTMLParser(HTMLParser):
     uriregex2 = re.compile(r'<a href="([^"]+)&amp;')
     emailregex = re.compile(
         r'\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b')
+    #: A tag someone actually wrote, as opposed to one HTMLParser salvaged
+    #: from noise. HTMLParser is deliberately lenient -- it is built for
+    #: real-world broken HTML -- so ``<u |x`7m_(rIQ6vm} ... >`` reaches
+    #: handle_starttag as a ``<u>`` with junk attributes.
+    wellformedtag = re.compile(
+        r'''^</?[a-zA-Z][a-zA-Z0-9]*
+            (?:\s+[a-zA-Z_:][-\w:.]*
+               (?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>`]+))?)*
+            \s*/?>$''', re.VERBOSE)
+    #: One well-formed tag per this many characters, below which a body is
+    #: treated as text that happens to contain a tag-shaped substring.
+    markup_density = 4096
 
     @staticmethod
     def replace_pre(text):
@@ -85,6 +97,9 @@ class SafeHTMLParser(HTMLParser):
         self.has_html = False
         self.allow_picture = False
         self.allow_external_src = False
+        self.markup_count = 0
+        self.opened_elements = set()
+        self.matched_pair = False
 
     @staticmethod
     def _caller_name():
@@ -129,17 +144,29 @@ class SafeHTMLParser(HTMLParser):
             self.sanitised += "/"
         self.sanitised += ">"
 
+    def _count_markup(self, tag):
+        """Record a tag that is plausibly markup rather than noise."""
+        if tag in self.acceptable_elements and self.wellformedtag.match(
+                self.get_starttag_text() or ''):
+            self.markup_count += 1
+            return True
+        return False
+
     def handle_starttag(self, tag, attrs):
-        if tag in self.acceptable_elements:
-            self.has_html = True
+        if self._count_markup(tag):
+            self.opened_elements.add(tag)
         self.add_if_acceptable(tag, attrs)
 
     def handle_endtag(self, tag):
+        if tag in self.opened_elements:
+            # A matched open/close pair is the strongest signal that a human
+            # wrote markup: random text has to produce both `<p>` and a
+            # later `</p>` to fake it.
+            self.matched_pair = True
         self.add_if_acceptable(tag)
 
     def handle_startendtag(self, tag, attrs):
-        if tag in self.acceptable_elements:
-            self.has_html = True
+        self._count_markup(tag)
         self.add_if_acceptable(tag, attrs)
 
     def handle_data(self, data):
@@ -167,11 +194,42 @@ class SafeHTMLParser(HTMLParser):
         self.raw += tmp
 
     def is_html(self, text=None, allow_picture=False):
-        """Detect if string contains HTML tags"""
+        """
+        Decide whether *text* should be rendered as HTML.
+
+        Not simply "contains a tag". This return value controls whether a
+        message body goes through the rich-text engine, so a false positive
+        reflows a plain-text message, swallows anything tag-shaped and turns
+        fragments into links -- which is what a real node did to a 170 KB
+        chan message of random printable ASCII.
+
+        The cause there is statistical, not logical: with ~96 printable
+        characters the sequence ``<p>`` occurs by chance roughly once per
+        885 K characters, and there are ~20 acceptable elements with
+        two- or three-character names, so a body that large is *expected*
+        to contain several syntactically perfect tags. That message
+        contained exactly one ``<p>``.
+
+        So the test is markup *structure and density*:
+
+        * a matched open/close pair of an acceptable element -- random text
+          essentially never produces both ``<p>`` and a later ``</p>``; or
+        * at least one well-formed tag per :attr:`markup_density`
+          characters, which keeps short ordinary messages and void-element
+          bodies like ``one<br/>two`` working.
+
+        Either alone would be wrong: density alone loses 15 KB of prose
+        wrapped in a single tag pair, and the pair rule alone loses
+        ``<br/>``-only bodies.
+        """
         if text:
             self.reset()
             self.reset_safe()
             self.allow_picture = allow_picture
             self.feed(text)
             self.close()
+            self.has_html = bool(
+                self.matched_pair
+                or self.markup_count >= max(
+                    1, len(text) // self.markup_density))
         return self.has_html

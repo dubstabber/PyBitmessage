@@ -429,7 +429,22 @@ class BMConnectionPool(object):
         loopTime = float(self._spawnWait)
         if self._lastSpawned < time.time() - self._spawnWait:
             loopTime = 2.0
-        asyncore.loop(timeout=loopTime, count=1000)
+        try:
+            asyncore.loop(timeout=loopTime, count=1000)
+        except Exception:  # pylint: disable=broad-exception-caught
+            # Anything escaping the poll loop reaches BMNetworkThread.run,
+            # which re-raises -- so the Asyncore thread ends permanently
+            # while the process stays up and keeps answering the API. The
+            # node simply stops networking, which is the worst shape of
+            # failure this project has: silent and total.
+            #
+            # A real node hit exactly that with "dictionary changed size
+            # during iteration" from epoll_poller (fixed at source in
+            # asyncore_pollchoose). This is the defence in depth for the
+            # next one, and matches the guard invthread/downloadthread/
+            # uploadthread already have.
+            logger.exception(
+                'Asyncore poll loop raised; the network thread continues')
 
         reaper = []
         for i in self.connections():

@@ -283,3 +283,89 @@ class TestAttributeNameQuoting:
         """Blast radius: normal attribute names pass through unchanged"""
         out = sanitise('<b %s="2">x</b>' % name)
         assert out == '<b %s="2">x</b>' % name
+
+
+class TestHtmlDetectionAgainstNoise:
+    """
+    ``is_html()`` decides whether a message body is *rendered as HTML*, so a
+    false positive mangles a plain-text message: it reflows the text,
+    swallows anything that parses as a tag, and turns fragments into links.
+
+    Reported from a running node. A 170 KB chan message of uniformly random
+    printable ASCII was rendered as HTML with a "Click here to disable HTML"
+    banner. The cause is statistical rather than logical: with ~96 printable
+    characters, the literal three-byte sequence ``<p>`` appears by chance
+    about once every 885 K characters, and there are ~20 acceptable elements
+    with short names, so a message that large is *expected* to contain
+    several perfectly well-formed tags. Measured on the reported message:
+    exactly one ``<p>``, in 170 084 characters.
+
+    That makes "contains a tag" useless on its own at this size. Markup
+    *density* and *structure* are the discriminators, so a body counts as
+    HTML when it has either a matched open/close pair -- which random text
+    essentially never produces, needing both ``<p>`` and a later ``</p>`` --
+    or at least one well-formed tag per 4 KB.
+
+    This is upstream behaviour, not a port regression: the detection logic
+    is byte-identical at the pre-port commit ``d21abde``.
+    """
+
+    @staticmethod
+    def detect(text):
+        return SafeHTMLParser().is_html(text)
+
+    def test_real_html_is_still_detected(self):
+        """The half that must not regress. Losing HTML rendering is worse
+        than the false positive being fixed."""
+        for markup in (
+                "<p>Hello <b>world</b></p>",
+                "<html><body><p>Newsletter</p></body></html>",
+                'Click <a href="https://example.com">here</a>',
+                "Line one<br/>Line two",
+                '<div class="x" id="y"><span>text</span></div>',
+                "<b>bold</b> and <i>italic</i>",
+                "<table><tr><td>cell</td></tr></table>",
+                '<img src="data:image/png;base64,AAA" alt="x">',
+                "use <code> in your post",
+        ):
+            assert self.detect(markup), markup
+
+    def test_a_long_body_with_one_matched_pair_is_html(self):
+        """
+        A density floor alone would lose this: 15 KB of prose wrapped in a
+        single tag pair is only 2 tags. The matched pair carries it.
+        """
+        assert self.detect("<p>" + ("word " * 3000) + "</p>")
+        assert self.detect("<p>a</p>" + ("filler text " * 20000))
+
+    def test_one_stray_tag_in_a_huge_body_is_not_html(self):
+        """
+        The reported case, reconstructed deterministically rather than with
+        random data so it cannot flake: one well-formed ``<p>`` adrift in
+        170 KB of text that is not markup.
+        """
+        body = ("x" * 85000) + "<p>" + ("y" * 85000)
+        assert len(body) == 170003
+        assert not self.detect(body)
+
+    def test_a_short_body_with_one_tag_is_still_html(self):
+        """The floor must not punish ordinary short messages."""
+        assert self.detect("hi <br/> there")
+        assert self.detect("a" * 2000 + "<br/>")
+
+    def test_malformed_tag_like_noise_is_not_html(self):
+        """
+        HTMLParser is deliberately lenient -- ``<u ...garbage... >`` parses
+        as a ``<u>`` with junk attributes. Only well-formed tags count.
+        """
+        assert not self.detect("<u|x`7m_(rIQ6vm} noise <K*Sc$ more noise >")
+
+    def test_plain_text_is_not_html(self):
+        for text in (
+                "Hello everyone, this is a plain text message.",
+                "a < b and c > d",
+                "5 < 6 and 7 > 3",
+                "<3 love it",
+                "Contact me at <someone@example.com> please",
+        ):
+            assert not self.detect(text), text

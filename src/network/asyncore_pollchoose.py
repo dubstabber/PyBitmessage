@@ -321,7 +321,15 @@ def epoll_poller(timeout=0.0, map=None):
     except AttributeError:
         epoll_poller.pollster = select.epoll()
     if map:
-        for fd, obj in map.items():
+        # list(): socket_map is mutated by add_channel/del_channel from
+        # whichever thread opens or closes a connection, so iterating it
+        # live raises "dictionary changed size during iteration" -- which
+        # escapes connectionpool.loop() and ends the Asyncore thread for
+        # the life of the process. select_poller and poll_poller already
+        # snapshot; these two never did. Reported from a real node under
+        # Tor, where SOCKS handshakes to unreachable onion services churn
+        # connections fast enough to hit the window.
+        for fd, obj in list(map.items()):
             flags = newflags = 0
             if obj.readable():
                 flags |= select.POLLIN | select.POLLPRI
@@ -379,7 +387,11 @@ def kqueue_poller(timeout=0.0, map=None):
     if map:
         updates = []
         selectables = 0
-        for fd, obj in map.items():
+        # list(): same race as epoll_poller above. Unreachable on Linux, so
+        # only the source-level guard in
+        # tests/regression/test_asyncore_poller_map.py stands between this
+        # and the same crash on BSD/macOS.
+        for fd, obj in list(map.items()):
             kq_filter = 0
             if obj.readable():
                 kq_filter |= 1
