@@ -20,14 +20,12 @@ logger = logging.getLogger('default')
 
 def getDiscoveredPeer():
     """Get a peer from the local peer discovery list"""
-    try:
-        peer = random.choice(list(state.discoveredPeers.keys()))  # nosec B311
-    except (IndexError, KeyError):
+    # One locked take, rather than choice-then-delete: between those two
+    # steps the cleaner's reaper could remove the same key, and the
+    # list() snapshot could race an insert from the UDP receive path.
+    peer = state.popDiscoveredPeer()
+    if peer is None:
         raise ValueError
-    try:
-        del state.discoveredPeers[peer]
-    except KeyError:
-        pass
     return peer
 
 

@@ -20,14 +20,23 @@ class AnnounceThread(StoppableThread):
         self.pool = pool
 
     def run(self):
-        lastSelfAnnounced = 0
+        self.lastSelfAnnounced = 0
         while not self._stopped:
-            processed = 0
-            if lastSelfAnnounced < time.time() - self.announceInterval:
-                self.announceSelf()
-                lastSelfAnnounced = time.time()
-            if processed == 0:
-                self.stop.wait(10)
+            try:
+                self._iteration()
+            except Exception:  # pylint: disable=broad-exception-caught
+                # One bad UDP socket must not end self-announcement for the
+                # life of the process. Matches invthread/downloadthread/
+                # uploadthread, which were hardened this way already.
+                self.logger.exception(
+                    'AnnounceThread iteration failed; thread continues')
+            self.stop.wait(10)
+
+    def _iteration(self):
+        """Announce ourselves if the interval has elapsed."""
+        if self.lastSelfAnnounced < time.time() - self.announceInterval:
+            self.announceSelf()
+            self.lastSelfAnnounced = time.time()
 
     def announceSelf(self):
         """Announce our presence"""

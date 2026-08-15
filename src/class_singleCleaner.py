@@ -46,7 +46,7 @@ class singleCleaner(StoppableThread):
 
     def run(self):  # pylint: disable=too-many-branches
         gc.disable()
-        timeWeLastClearedInventoryAndPubkeysTables = 0
+        self.timeWeLastClearedInventoryAndPubkeysTables = 0
         try:
             state.maximumLengthOfTimeToBotherResendingMessages = (
                 config.getfloat(
@@ -62,88 +62,103 @@ class singleCleaner(StoppableThread):
             # from the config file.
             state.maximumLengthOfTimeToBotherResendingMessages = float('inf')
 
-        while state.shutdown == 0:
-            self.stop.wait(self.cycleLength)
-            queues.UISignalQueue.put((
-                'updateStatusBar',
-                'Doing housekeeping (Flushing inventory in memory to disk...)'
-            ))
-            state.Inventory.flush()
-            queues.UISignalQueue.put(('updateStatusBar', ''))
-
-            # If we are running as a daemon then we are going to fill up the UI
-            # queue which will never be handled by a UI. We should clear it to
-            # save memory.
-            # FIXME redundant?
-            if state.thisapp.daemon or not state.enableGUI:
-                queues.UISignalQueue.queue.clear()
-
-            tick = int(time.time())
-            if timeWeLastClearedInventoryAndPubkeysTables < tick - 7380:
-                timeWeLastClearedInventoryAndPubkeysTables = tick
-                state.Inventory.clean()
-                queues.workerQueue.put(('sendOnionPeerObj', ''))
-                # pubkeys
-                sqlExecute(
-                    "DELETE FROM pubkeys WHERE time<? AND usedpersonally='no'",
-                    tick - lengthOfTimeToHoldOnToAllPubkeys)
-
-                # Let us resend getpubkey objects if we have not yet heard
-                # a pubkey, and also msg objects if we have not yet heard
-                # an acknowledgement
-                queryreturn = sqlQuery(
-                    "SELECT toaddress, ackdata, status FROM sent"
-                    " WHERE ((status='awaitingpubkey' OR status='msgsent')"
-                    " AND folder='sent' AND sleeptill<? AND senttime>?)",
-                    tick,
-                    tick - state.maximumLengthOfTimeToBotherResendingMessages
-                )
-                for toAddress, ackData, status in queryreturn:
-                    if status == 'awaitingpubkey':
-                        self.resendPubkeyRequest(toAddress)
-                    elif status == 'msgsent':
-                        self.resendMsg(ackData)
-
-            try:
-                # Cleanup knownnodes and handle possible severe exception
-                # while writing it to disk
-                if state.enableNetwork:
-                    knownnodes.cleanupKnownNodes(connectionpool.pool)
-            except Exception as err:
-                if "Errno 28" in str(err):
-                    self.logger.fatal(
-                        '(while writing knownnodes to disk)'
-                        ' Alert: Your disk or data storage volume is full.'
-                    )
-                    queues.UISignalQueue.put((
-                        'alert',
-                        (_translate("MainWindow", "Disk full"),
-                         _translate(
-                             "MainWindow",
-                             'Alert: Your disk or data storage volume'
-                             ' is full. Bitmessage will now exit.'),
-                         True)
-                    ))
-                    # FIXME redundant?
-                    if state.thisapp.daemon or not state.enableGUI:
-                        os._exit(1)  # pylint: disable=protected-access
-
-            # inv/object tracking
-            for connection in connectionpool.pool.connections():
-                connection.clean()
-
-            # discovery tracking
-            exp = time.time() - singleCleaner.expireDiscoveredPeers
-            # materialize the list: the loop below deletes from the dict
-            reaper = [k for k, v in state.discoveredPeers.items() if v < exp]
-            for k in reaper:
+        try:
+            while state.shutdown == 0:
+                self.stop.wait(self.cycleLength)
                 try:
-                    del state.discoveredPeers[k]
-                except KeyError:
-                    pass
-            # ..todo:: cleanup pending upload / download
+                    self._iteration()
+                except Exception:  # pylint: disable=broad-exception-caught
+                    # Everything that keeps this node bounded lives in that
+                    # method -- inventory flush and prune, pubkey pruning,
+                    # message resends, per-connection tracker cleanup and the
+                    # discovered-peer reaper. One escape used to end all of
+                    # it for the life of the process, silently, and with GC
+                    # still disabled. Matches invthread/downloadthread/
+                    # uploadthread, which were hardened this way already.
+                    self.logger.exception(
+                        'singleCleaner iteration failed; thread continues')
+        finally:
+            # gc.disable() above is process-wide, so a cleaner that ends --
+            # for any reason, including a clean shutdown -- must not leave
+            # collection off for whatever is still running.
+            gc.enable()
 
-            gc.collect()
+    def _iteration(self):  # pylint: disable=too-many-branches
+        """One housekeeping cycle."""
+        queues.UISignalQueue.put((
+            'updateStatusBar',
+            'Doing housekeeping (Flushing inventory in memory to disk...)'
+        ))
+        state.Inventory.flush()
+        queues.UISignalQueue.put(('updateStatusBar', ''))
+
+        # If we are running as a daemon then we are going to fill up the UI
+        # queue which will never be handled by a UI. We should clear it to
+        # save memory.
+        # FIXME redundant?
+        if state.thisapp.daemon or not state.enableGUI:
+            queues.UISignalQueue.queue.clear()
+
+        tick = int(time.time())
+        if self.timeWeLastClearedInventoryAndPubkeysTables < tick - 7380:
+            self.timeWeLastClearedInventoryAndPubkeysTables = tick
+            state.Inventory.clean()
+            queues.workerQueue.put(('sendOnionPeerObj', ''))
+            # pubkeys
+            sqlExecute(
+                "DELETE FROM pubkeys WHERE time<? AND usedpersonally='no'",
+                tick - lengthOfTimeToHoldOnToAllPubkeys)
+
+            # Let us resend getpubkey objects if we have not yet heard
+            # a pubkey, and also msg objects if we have not yet heard
+            # an acknowledgement
+            queryreturn = sqlQuery(
+                "SELECT toaddress, ackdata, status FROM sent"
+                " WHERE ((status='awaitingpubkey' OR status='msgsent')"
+                " AND folder='sent' AND sleeptill<? AND senttime>?)",
+                tick,
+                tick - state.maximumLengthOfTimeToBotherResendingMessages
+            )
+            for toAddress, ackData, status in queryreturn:
+                if status == 'awaitingpubkey':
+                    self.resendPubkeyRequest(toAddress)
+                elif status == 'msgsent':
+                    self.resendMsg(ackData)
+
+        try:
+            # Cleanup knownnodes and handle possible severe exception
+            # while writing it to disk
+            if state.enableNetwork:
+                knownnodes.cleanupKnownNodes(connectionpool.pool)
+        except Exception as err:
+            if "Errno 28" in str(err):
+                self.logger.fatal(
+                    '(while writing knownnodes to disk)'
+                    ' Alert: Your disk or data storage volume is full.'
+                )
+                queues.UISignalQueue.put((
+                    'alert',
+                    (_translate("MainWindow", "Disk full"),
+                     _translate(
+                         "MainWindow",
+                         'Alert: Your disk or data storage volume'
+                         ' is full. Bitmessage will now exit.'),
+                     True)
+                ))
+                # FIXME redundant?
+                if state.thisapp.daemon or not state.enableGUI:
+                    os._exit(1)  # pylint: disable=protected-access
+
+        # inv/object tracking
+        for connection in connectionpool.pool.connections():
+            connection.clean()
+
+        # discovery tracking
+        state.reapDiscoveredPeers(
+            time.time() - singleCleaner.expireDiscoveredPeers)
+        # ..todo:: cleanup pending upload / download
+
+        gc.collect()
 
     def resendPubkeyRequest(self, address):
         """Resend pubkey request for address"""

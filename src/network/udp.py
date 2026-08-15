@@ -97,8 +97,10 @@ class UDPSocket(BMProto):
         logger.debug(
             "received peer discovery from %s:%i (port %i):",
             self.destination.host, self.destination.port, remoteport)
-        state.discoveredPeers[Peer(self.destination.host, remoteport)] = \
-            time.time()
+        # Through the helper: the dict is shared with the singleCleaner
+        # reaper and the connection chooser, and it needs a size limit --
+        # this is fed by anything on the local network.
+        state.addDiscoveredPeer(Peer(self.destination.host, remoteport))
         return True
 
     def bm_command_portcheck(self):

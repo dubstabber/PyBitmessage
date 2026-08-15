@@ -20,32 +20,43 @@ class AddrThread(StoppableThread):
 
     def run(self):
         while not self._stopped:
-            chunk = []
-            while True:
-                try:
-                    data = addrQueue.get(False)
-                    chunk.append(data)
-                except queue.Empty:
-                    break
-
-            if chunk:
-                # Choose peers randomly
-                connections = self.pool.establishedConnections()
-                random.shuffle(connections)
-                for i in connections:
-                    random.shuffle(chunk)
-                    filtered = []
-                    for stream, peer, seen, destination in chunk:
-                        # peer's own address or address received from peer
-                        if i.destination in (peer, destination):
-                            continue
-                        if stream not in i.streams:
-                            continue
-                        filtered.append((stream, peer, seen))
-                    if filtered:
-                        i.append_write_buf(assembleAddrMessage(filtered))
-
-            addrQueue.iterate()
-            for i in range(len(chunk)):
-                addrQueue.task_done()
+            try:
+                self._iteration()
+            except Exception:  # pylint: disable=broad-exception-caught
+                # One bad connection must not end address broadcasting for
+                # the life of the process. Matches invthread/downloadthread/
+                # uploadthread, which were hardened this way already.
+                self.logger.exception(
+                    'AddrThread iteration failed; thread continues')
             self.stop.wait(1)
+
+    def _iteration(self):
+        """Drain the queue and fan its contents out to established peers."""
+        chunk = []
+        while True:
+            try:
+                data = addrQueue.get(False)
+                chunk.append(data)
+            except queue.Empty:
+                break
+
+        if chunk:
+            # Choose peers randomly
+            connections = self.pool.establishedConnections()
+            random.shuffle(connections)
+            for i in connections:
+                random.shuffle(chunk)
+                filtered = []
+                for stream, peer, seen, destination in chunk:
+                    # peer's own address or address received from peer
+                    if i.destination in (peer, destination):
+                        continue
+                    if stream not in i.streams:
+                        continue
+                    filtered.append((stream, peer, seen))
+                if filtered:
+                    i.append_write_buf(assembleAddrMessage(filtered))
+
+        addrQueue.iterate()
+        for i in range(len(chunk)):
+            addrQueue.task_done()
