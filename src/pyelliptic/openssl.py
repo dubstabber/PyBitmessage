@@ -841,14 +841,43 @@ def loadOpenSSL():
         libdir.append(find_library('ssl'))
     elif 'win32' in sys.platform or 'win64' in sys.platform:
         libdir.append(find_library('libeay32'))
+    # Keep why each candidate failed. The old loop discarded every
+    # exception and then raised "Couldn't find and load the OpenSSL
+    # library. You must install it." -- which is actively misleading in the
+    # case that matters. If libcrypto is present but does not export a
+    # symbol this module binds (an OpenSSL built --no-deprecated, or a
+    # future major release that finally drops the low-level EC API), the
+    # AttributeError is swallowed and the user is told to install software
+    # they already have. Simulated by stubbing ctypes.CDLL so the
+    # deprecated symbols raise: the run ends in exactly that message on a
+    # machine with OpenSSL 3.5.7 installed and working.
+    failures = []
     for library in libdir:
+        if not library:
+            continue
         try:
             OpenSSL = _OpenSSL(library)
             return
-        except Exception:  # nosec B110
-            pass
+        except Exception as err:  # pylint: disable=broad-exception-caught
+            failures.append((library, err))
+
+    missing_symbols = [
+        (library, err) for library, err in failures
+        if isinstance(err, AttributeError)]
+    if missing_symbols:
+        library, err = missing_symbols[0]
+        raise Exception(
+            'Loaded the OpenSSL library at %s, but it does not provide a'
+            ' symbol PyBitmessage needs: %s.\nThis usually means libcrypto'
+            ' was built with OPENSSL_NO_DEPRECATED, or is a version that has'
+            ' removed the low-level EC API. Tried: %s'
+            % (library, err, ', '.join(name for name, _ in failures)))
+
     raise Exception(
-        "Couldn't find and load the OpenSSL library. You must install it.")
+        "Couldn't find and load the OpenSSL library. You must install it.\n"
+        'Tried, in order: %s' % '; '.join(
+            '%s (%s: %s)' % (library, type(err).__name__, err)
+            for library, err in failures))
 
 
 loadOpenSSL()
