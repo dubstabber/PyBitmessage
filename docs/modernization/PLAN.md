@@ -488,3 +488,14 @@ real time — Tor bootstrap alone is 30–60 s per node.
 - Two loopback nodes need an asymmetric topology (one dials via `trustedpeer`,
   the other only listens) **and** `[network] dandelion = 0` to exchange objects.
 - TLS "handshake fail" INFO lines are benign `WANT_READ`/`WANT_WRITE` retries.
+- **A peer's `rating` in `knownnodes.dat` is not a connectivity signal.**
+  `increaseRating` runs once, at `fullyEstablished`, only for outbound
+  connections whose host `_host_is_global()` accepts, and only for peers
+  already present in `knownNodes` — and the file is written at shutdown or by
+  `singleCleaner`'s 300 s cycle, so a `timeout`-killed daemon may persist
+  nothing. Three onion peers fully established and exchanged 1655 inventory
+  items while exactly one of them ended up with a non-zero rating; reading
+  the file made it look like nothing had connected. To prove a connection
+  really established, grep `debug.log` at DEBUG for `Requesting %i objects`
+  — that line comes from `downloadthread`, which iterates
+  `pool.establishedConnections()` — or for `TLS handshake success`.
