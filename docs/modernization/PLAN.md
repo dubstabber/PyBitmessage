@@ -9,9 +9,10 @@
 > as background), and `phase-N-report.md` files are *history* — what each phase
 > actually did and what its review found. This file is the *future*.
 >
-> Last updated: 2026-08-15. Phase 5 (the PyQt4 → PyQt6 GUI port) is complete;
-> **Phase 6 is scoped and in progress — see [phase-6-plan.md](phase-6-plan.md)**,
-> which is the current work list.
+> Last updated: 2026-08-15, after Phase 6 (survivability and security
+> hardening). See [phase-6-report.md](phase-6-report.md) for what it did and
+> what its review found; [phase-6-plan.md](phase-6-plan.md) is the plan it was
+> built to, and its §6.13 holds the staged plan for the deferred EC migration.
 
 ## Goals, in priority order
 
@@ -41,7 +42,32 @@
 - **Prefer deleting straddle code to porting it.**
 - **Headless first.**
 
-## Current state (Phase 5 complete — the GUI runs again)
+## Current state (Phase 6 complete — the node survives its bad days)
+
+**Phase 6 made the daemon survivable.** Phases 0–5 made it *correct*; every
+Phase 6 item had the same shape — the right thing on the happy path, a quiet
+death on the unhappy one, with no log line, no non-zero exit and no recovery.
+Twelve items landed. The ones that were shipped *broken* rather than merely
+fragile: `apivariant = json` had never bound a socket since Phase 4.8, and
+`-t` — the smoke-test command this file documented — **deleted** private keys
+that exist nowhere else.
+
+Headline measurements: a hostile 93-byte pre-handshake `version` frame went
+from *never returns, RSS climbing* to **0.207 ms and no allocation**; five
+bad-credential API requests from 20.01 s to 0.01 s; a poisoned `messages.dat`
+from four ignored SIGTERMs to a logged `exit 1`; an existing profile's
+`messages.dat` from 0644 to 0600. Suite **509 → 680 passed, 4 skipped**;
+GUI 105.
+
+Its 40-agent closing review confirmed 15 findings and, importantly, **no
+wire-acceptance or consensus defect** — a differential decode of every live
+pattern is byte-identical between `beffc57` and Phase 6's HEAD. Five of the
+confirmed findings were regressions Phase 6 introduced (including a durability
+improvement that reintroduced the unkillable-daemon failure); all are fixed in
+`ddb3972`. Detail, including nine tests that would have shipped useless, is in
+[phase-6-report.md](phase-6-report.md).
+
+## Earlier state (Phase 5 complete — the GUI runs again)
 
 **Phase 5 ported `src/bitmessageqt/` to PyQt6 on Python 3.14.** The desktop app
 builds and runs: `MyForm` constructs with all six tabs, the promoted widgets
@@ -323,6 +349,10 @@ real time — Tor bootstrap alone is 30–60 s per node.
 
 | Item | Why deferred |
 |---|---|
+| `class_sqlThread`'s schema-migration ladder (~135–446) sits outside any `try` | Pre-existing and unchanged by Phase 6, but 6.6's own trigger analysis names a legacy `messages.dat` as the realistic cause. A failure there ends the SQL thread with no `os._exit(1)`, so the daemon boots, answers nothing from the database and ignores SIGTERM. Wrap it like the query loop. |
+| `deleteandvacuume` is the one daemon-reachable post-`sql_ready` unguarded SQL path | `api.py` → `class_sqlThread`. If it raises, `sql_available` goes False with `objectProcessor` already past its 60 s backstop — the only route to a genuinely indefinite live-lock. |
+| `-t` never removes the sandbox it mints | `/tmp` grows one profile per run. Harmless but untidy; `atexit` or an explicit teardown. |
+| Windows is doubly broken | `paths.writeAtomically`'s `os.open(dir)` raises on every save there, but `singleinstance.py` already cannot start (`os.write` with a `str`). Fix together or keep deferring together — `pyproject.toml`'s "OS Independent" classifier is currently false either way. |
 | ~~**`-t` has no sandbox and DELETES from the user's real profile**~~ | ✅ **Fixed in Phase 6.3.** This entry understated it by a category: `test_core.cleanup()` ran unconditionally and `os.remove`d `keys.dat`, `messages.dat`, `debug.log`, `knownnodes.dat`, `.api_started` and `unittest.lock` from `state.appdata`. Verified by seeding a profile with a real `privsigningkey` and running the documented command: `keys.dat` and `messages.dat` came back **gone**. `3a8abef` had fixed the peer cache only, and `bmconfigparser.save()` deletes its own `.bak` on success, so there was no sibling copy — Bitmessage private keys exist nowhere else. `-t` now takes its own `tempfile.mkdtemp()` when `BITMESSAGE_HOME` is unset (an explicit one is still honoured), and `cleanup()` independently refuses to delete from the default appdata folder. |
 | **No automated test for either portable-mode branch** (`settings.py:628-680`) | This code has now broken **twice**, both times silently, and it moves the user's data: first a py2 `open(..., 'wb')` into `configparser.write()` (a hard `TypeError`, dead until the PyQt6 port made `settings.py` importable), then the fix for it deleted the config it had just written by repointing `state.appdata` before the `os.remove` calls. Both are fixed and the second is verified end-to-end by a standalone harness (`scratchpad/portable-mode-harness.py`) with a broken-version control — but three attempts to land that harness as a suite test failed for reasons unrelated to the bug (no `QApplication`, then the shared `qapp` fixture not being a `BitmessageQtApplication`), and a test that is red for the wrong reason is worse than a documented gap. It needs a fixture that supplies a real `BitmessageQtApplication` and redirects both `paths.lookupExeFolder()` and `state.appdata`. |
 | Three `tests.core.TestCore` failures under `-t` | `test_version` (the daemon binds a random port; the test expects 8444), `test_knownnodes_pickle`, `test_insert_method_msgid`. **Confirmed pre-existing**, not inferred: run against a `git worktree` at pre-port `d21abde` they fail with byte-identical assertions (`b'/PyBitmessage:0.6.3.2/' != '/PyBitmessage:0.6.3.2/'`, `1 != 2`). They were unreachable before, because `-t` stalled on a live-network test long before it got to them; Phase 5 unblocked the runner, so they are newly *visible*, not newly broken. `test_version` is a plain Python-3 bytes/str leftover in the in-daemon harness. |
