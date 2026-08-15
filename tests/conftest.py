@@ -108,3 +108,29 @@ def keypair():
     import highlevelcrypto
 
     return highlevelcrypto.random_keys()
+
+
+@pytest.fixture(autouse=True)
+def _reset_api_auth_failures():
+    """
+    Clear the API's per-source authentication-failure table between tests.
+
+    Phase 6.9 replaced ``time.sleep(2)`` on the serve thread with a counter
+    keyed by peer address. That counter is module-global and every test
+    connects from 127.0.0.1, so without this a test that deliberately sends
+    bad credentials leaves the next one throttled -- it gets 429 where it
+    expected 401, and only in a full run, never in isolation. That is the
+    same cross-test leakage shape that ``test_sql_thread_resilience``'s
+    queue isolation exists to prevent; it is cheap enough to make
+    impossible globally.
+    """
+    try:
+        import api
+    except ImportError:
+        yield
+        return
+    api.reset_auth_failures()
+    try:
+        yield
+    finally:
+        api.reset_auth_failures()

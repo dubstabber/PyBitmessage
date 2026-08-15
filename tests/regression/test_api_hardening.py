@@ -153,8 +153,11 @@ def _request(authorization=None):
 
 @pytest.fixture
 def api_credentials(monkeypatch):
-    # the handler sleeps 2s on every rejection (brute-force brake); record
-    # the calls instead of serving them, or this module takes half a minute
+    # Phase 6.9 removed the 2 s sleep that used to be the brute-force brake
+    # -- it ran on the single serve thread, so it charged every other caller
+    # too. The brake is now a per-source failure counter; see
+    # test_rejection_is_still_throttled below and
+    # tests/regression/test_api_stalled_client.py.
     slept = []
     monkeypatch.setattr(api_module.time, 'sleep', slept.append)
     config.setTemp('bitmessagesettings', 'apiusername', 'apiuser')
@@ -178,10 +181,30 @@ def test_wrong_password_rejected(api_credentials):
     assert _request(_basic('apiuser', 'wrong')) == 401
 
 
-def test_rejection_is_rate_limited(api_credentials):
-    """every failed attempt costs the caller a couple of seconds"""
-    _request(_basic('apiuser', 'wrong'))
-    assert api_credentials and max(api_credentials) >= 2
+def test_rejection_is_still_throttled(api_credentials):
+    """
+    The brake survived the Phase 6.9 rewrite, in a form that does not cost
+    the serve thread anything.
+
+    It used to be time.sleep(2) inside the handler, asserted here as
+    "every failed attempt costs the caller a couple of seconds". That is a
+    real defence -- the API speaks HTTP Basic over plaintext -- but
+    serve_forever handles one request at a time, so five bad requests cost
+    20 s of total API availability. It is now a per-source failure counter
+    that refuses with 429 and returns immediately.
+
+    Asserted here as well as in test_api_stalled_client.py so that removing
+    the throttle fails a test in the file about credential hardening, which
+    is where someone would look.
+    """
+    api_module.reset_auth_failures()
+    for _ in range(api_module.AUTH_FAILURE_ALLOWANCE):
+        assert _request(_basic('apiuser', 'wrong')) == 401
+
+    assert _request(_basic('apiuser', 'wrong')) == 429, (
+        'repeated bad credentials from one source are no longer refused')
+    assert not api_credentials, (
+        'the throttle is being paid in sleep() on the serve thread again')
 
 
 def test_wrong_username_rejected(api_credentials):

@@ -69,6 +69,7 @@ import json
 import random
 import socket
 import subprocess  # nosec B404
+import threading
 import time
 from binascii import hexlify, unhexlify
 from struct import error, pack, unpack
@@ -450,8 +451,89 @@ class command(object):  # pylint: disable=too-few-public-methods
 # Modified by Jonathan Warren (Atheros).
 # Further modified by the Bitmessage developers
 # http://code.activestate.com/recipes/501148
+#: Bad-credential attempts from one source before it is refused outright.
+AUTH_FAILURE_ALLOWANCE = 3
+#: How long a throttled source stays throttled, in seconds.
+AUTH_FAILURE_PENALTY = 60
+#: Ceiling on the failure table. It is keyed by peer address, which on a
+#: non-loopback bind is attacker-chosen -- an unbounded dict would trade a
+#: wedge for a leak.
+AUTH_FAILURE_MAX_SOURCES = 1024
+
+_auth_failures = {}
+_auth_failures_lock = threading.Lock()
+
+
+def record_auth_failure(peer):
+    """Count a bad-credential attempt from *peer*."""
+    with _auth_failures_lock:
+        if peer not in _auth_failures \
+                and len(_auth_failures) >= AUTH_FAILURE_MAX_SOURCES:
+            oldest = min(_auth_failures, key=lambda k: _auth_failures[k][1])
+            del _auth_failures[oldest]
+        count, _ = _auth_failures.get(peer, (0, 0))
+        _auth_failures[peer] = (count + 1, time.time())
+
+
+def clear_auth_failures(peer):
+    """Forget *peer*'s failures after a successful authentication."""
+    with _auth_failures_lock:
+        _auth_failures.pop(peer, None)
+
+
+def reset_auth_failures():
+    """Drop the whole table. For tests and for a config reload."""
+    with _auth_failures_lock:
+        _auth_failures.clear()
+
+
+def should_throttle(peer):
+    """
+    True if *peer* has failed too often, too recently.
+
+    This replaces ``time.sleep(2)`` on the serve thread. The sleeps were the
+    only brute-force defence the API had -- it speaks HTTP Basic over
+    plaintext -- but ``serve_forever`` handles one request at a time, so the
+    penalty was paid by every other caller too: five bad requests cost
+    20 seconds of total API availability. Refusing immediately keeps the
+    defence and gives the attacker nothing to hold the loop with.
+    """
+    with _auth_failures_lock:
+        count, last = _auth_failures.get(peer, (0, 0))
+    if count < AUTH_FAILURE_ALLOWANCE:
+        return False
+    if time.time() - last > AUTH_FAILURE_PENALTY:
+        clear_auth_failures(peer)
+        return False
+    return True
+
+
 class BMXMLRPCRequestHandler(xmlrpc_server.SimpleXMLRPCRequestHandler):
     """The main API handler"""
+
+    #: socketserver honours this, and BaseHTTPRequestHandler sets none.
+    #: Without it ``rfile.readline()`` blocks forever, so a single socket
+    #: that connects and sends half a request header holds the single-
+    #: threaded serve loop -- the entire API, for every caller -- until the
+    #: attacker chooses to disconnect. Measured at the full 20 s of a
+    #: client's patience, recovering in 1 ms once the socket closed.
+    #:
+    #: This BOUNDS the wedge rather than removing it: the server is
+    #: single-threaded by design, so a stalled socket still costs up to this
+    #: long. That is the right trade here -- the API is off by default and
+    #: binds loopback, and ThreadingMixIn would multiply an attacker's
+    #: brute-force rate against HTTP Basic over plaintext (see
+    #: phase-6-plan.md, "what I would NOT do"). A small bounded pool is
+    #: reasonable once the throttle below has proven itself.
+    timeout = 10
+
+    #: Refuse a declared body larger than this before reading any of it.
+    max_content_length = 20 * 1024 * 1024
+
+    def handle_timeout(self):
+        """Drop a peer that stopped talking mid-request."""
+        logger.debug(
+            'Dropping idle API connection from %s', self.client_address[0])
 
     # pylint: disable=protected-access
     def do_POST(self):
@@ -471,13 +553,52 @@ class BMXMLRPCRequestHandler(xmlrpc_server.SimpleXMLRPCRequestHandler):
             self.report_404()
             return
 
+        # Refuse a source that has been failing authentication, before
+        # doing any work for it. This is the throttle that used to be
+        # time.sleep(2) inside the handler -- which, on a single-threaded
+        # serve loop, charged every other caller for it too.
+        peer = self.client_address[0]
+        if should_throttle(peer):
+            logger.warning(
+                'Refusing API request from %s: too many failed'
+                ' authentication attempts', peer)
+            self.send_response(http_client.TOO_MANY_REQUESTS)
+            self.send_header('Retry-After', str(AUTH_FAILURE_PENALTY))
+            self.end_headers()
+            return
+
+        # Validate content-length before reading a byte of the body. It was
+        # int(self.headers["content-length"]) with no guard -- a missing
+        # header raised TypeError inside the handler, and a declared 10 GB
+        # was read into a list of chunks before authentication ran.
+        raw_length = self.headers.get("content-length")
+        if raw_length is None:
+            self.send_response(http_client.LENGTH_REQUIRED)
+            self.end_headers()
+            return
+        try:
+            size_remaining = int(raw_length)
+            if size_remaining < 0:
+                raise ValueError(raw_length)
+        except ValueError:
+            self.send_response(http_client.BAD_REQUEST)
+            self.end_headers()
+            return
+        if size_remaining > self.max_content_length:
+            logger.warning(
+                'Refusing API request from %s: content-length %i exceeds'
+                ' the %i byte limit', peer, size_remaining,
+                self.max_content_length)
+            self.send_response(http_client.REQUEST_ENTITY_TOO_LARGE)
+            self.end_headers()
+            return
+
         try:
             # Get arguments by reading body of request.
             # We read this in chunks to avoid straining
             # socket.read(); around the 10 or 15Mb mark, some platforms
             # begin to have problems (bug #792570).
             max_chunk_size = 10 * 1024 * 1024
-            size_remaining = int(self.headers["content-length"])
             L = []
             while size_remaining:
                 chunk_size = min(size_remaining, max_chunk_size)
@@ -494,13 +615,21 @@ class BMXMLRPCRequestHandler(xmlrpc_server.SimpleXMLRPCRequestHandler):
 
             validuser = self.APIAuthenticateClient()
             if not validuser:
-                time.sleep(2)
+                # Count it and answer immediately. The old time.sleep(2)
+                # here ran on the single serve thread, so five bad requests
+                # cost 20 s of total API availability -- the throttle was a
+                # self-DoS lever, already noted in
+                # docs/modernization/04-protocol-and-api.md.
+                record_auth_failure(peer)
                 self.send_response(http_client.UNAUTHORIZED)
                 self.end_headers()
                 return
                 # "RPC Username or password incorrect or HTTP header"
                 # " lacks authentication at all."
             else:
+                # A user who mistyped twice and then got it right must not
+                # stay penalised for the rest of the window.
+                clear_auth_failures(peer)
                 # In previous versions of SimpleXMLRPCServer, _dispatch
                 # could be overridden in this class, instead of in
                 # SimpleXMLRPCDispatcher. To maintain backwards compatibility,
@@ -559,7 +688,6 @@ class BMXMLRPCRequestHandler(xmlrpc_server.SimpleXMLRPCRequestHandler):
                 # malformed header: no credentials, not a server error
                 # (binascii.Error and UnicodeDecodeError are ValueErrors)
                 logger.warning('Malformed Authorization header')
-                time.sleep(2)
                 return False
             # The API speaks plaintext HTTP, so close the timing oracle
             # that a plain == comparison opens on the credentials. The
@@ -575,7 +703,6 @@ class BMXMLRPCRequestHandler(xmlrpc_server.SimpleXMLRPCRequestHandler):
             logger.warning(
                 'Authentication failed because header lacks'
                 ' Authentication field')
-            time.sleep(2)
 
         return False
 
