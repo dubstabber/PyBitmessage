@@ -41,14 +41,47 @@ class sqlThread(threading.Thread):
     # pylint: disable=protected-access,too-many-locals
     # pylint: disable=too-many-branches,too-many-statements
     def run(self):
-        """Process SQL queries from `.helper_sql.sqlSubmitQueue`"""
+        """
+        Process SQL queries from `.helper_sql.sqlSubmitQueue`.
+
+        The wrapper exists solely to guarantee `sql_available` is cleared
+        however this thread ends -- graceful `exit`, an escaping exception,
+        anything. It used to be set True at start and never reset, so every
+        caller's `assert sql_available` kept passing after the thread was
+        gone and they blocked forever on a reply that could not come.
+        `os._exit` paths do not need it, but they are not the only paths.
+        """
         helper_sql.sql_available = True
+        try:
+            self._run()
+        finally:
+            # Clear the flag only. Do NOT push a sentinel reply to wake
+            # waiters sooner: a caller that receives ([], 0) cannot tell it
+            # from a query that legitimately matched no rows, and answering
+            # "no results" for a database that is actually unreachable is a
+            # silent wrong answer -- strictly worse than the deadlock this
+            # commit removes. _await_reply notices the flag within one poll
+            # interval and raises, which is the outcome callers can act on.
+            helper_sql.sql_available = False
+
+    def _run(self):
+        """The query loop proper."""
         config_ready.wait()
         self.conn = sqlite3.connect(state.appdata + 'messages.dat')
         self.conn.text_factory = str
         self.cur = self.conn.cursor()
 
         self.cur.execute('PRAGMA secure_delete = true')
+        # Wait for a competing writer instead of giving up on it. Nothing in
+        # the tree set a busy timeout, so the sqlite3 module's default 5 s
+        # applied and then raised "database is locked" -- which is not the
+        # disk-full string the handler below special-cases, so the generic
+        # branch ran and killed the process. Anything holding messages.dat
+        # briefly (an operator's sqlite3 session, an sqlite-aware .backup of
+        # a large file) could therefore terminate a node that had been up
+        # for months. Plain file copies and LVM/btrfs/ZFS snapshots take no
+        # sqlite locks, and a second instance is blocked by singleinstance.
+        self.cur.execute('PRAGMA busy_timeout = 30000')
 
         # call create_function for encode address
         self.create_function()
@@ -96,7 +129,7 @@ class sqlThread(threading.Thread):
             else:
                 sys.stderr.write(
                     'ERROR trying to create database file (message.dat). Error message: %s\n' % str(err))
-                os._exit(0)
+                os._exit(1)
 
         # If the settings version is equal to 2 or 3 then the
         # sqlThread will modify the pubkeys table and change
@@ -432,7 +465,7 @@ class sqlThread(threading.Thread):
                     'PyBitmessage will now exit very abruptly.'
                     ' You may now see threading errors related to this abrupt exit'
                     ' but the problem you need to solve is related to SQLite.\n\n')
-                os._exit(0)
+                os._exit(1)
         except Exception as err:
             if str(err) == 'database or disk is full':
                 logger.fatal(
@@ -447,7 +480,7 @@ class sqlThread(threading.Thread):
                             "MainWindow",
                             'Alert: Your disk or data storage volume is full. Bitmessage will now exit.'),
                         True)))
-                os._exit(0)
+                os._exit(1)
             else:
                 logger.error(err)
 
@@ -476,7 +509,7 @@ class sqlThread(threading.Thread):
                                     "MainWindow",
                                     'Alert: Your disk or data storage volume is full. Bitmessage will now exit.'),
                                 True)))
-                        os._exit(0)
+                        os._exit(1)
                 item = '''update settings set value=? WHERE key='lastvacuumtime';'''
                 parameters = (int(time.time()),)
                 self.cur.execute(item, parameters)
@@ -502,7 +535,7 @@ class sqlThread(threading.Thread):
                                     "MainWindow",
                                     'Alert: Your disk or data storage volume is full. Bitmessage will now exit.'),
                                 True)))
-                        os._exit(0)
+                        os._exit(1)
             elif item == 'exit':
                 self.conn.close()
                 logger.info('sqlThread exiting gracefully.')
@@ -527,7 +560,7 @@ class sqlThread(threading.Thread):
                                     "MainWindow",
                                     'Alert: Your disk or data storage volume is full. Bitmessage will now exit.'),
                                 True)))
-                        os._exit(0)
+                        os._exit(1)
                 self.conn.close()
                 shutil.move(
                     paths.lookupAppdataFolder() + 'messages.dat', paths.lookupExeFolder() + 'messages.dat')
@@ -553,7 +586,7 @@ class sqlThread(threading.Thread):
                                     "MainWindow",
                                     'Alert: Your disk or data storage volume is full. Bitmessage will now exit.'),
                                 True)))
-                        os._exit(0)
+                        os._exit(1)
                 self.conn.close()
                 shutil.move(
                     paths.lookupExeFolder() + 'messages.dat', paths.lookupAppdataFolder() + 'messages.dat')
@@ -580,13 +613,13 @@ class sqlThread(threading.Thread):
                                     "MainWindow",
                                     'Alert: Your disk or data storage volume is full. Bitmessage will now exit.'),
                                 True)))
-                        os._exit(0)
+                        os._exit(1)
             else:
                 parameters = helper_sql.sqlSubmitQueue.get()
                 rowcount = 0
+                rows = []
                 try:
-                    self.cur.execute(item, parameters)
-                    rowcount = self.cur.rowcount
+                    rows, rowcount = self._execute_with_retry(item, parameters)
                 except Exception as err:
                     if str(err) == 'database or disk is full':
                         logger.fatal(
@@ -601,7 +634,7 @@ class sqlThread(threading.Thread):
                                     "MainWindow",
                                     'Alert: Your disk or data storage volume is full. Bitmessage will now exit.'),
                                 True)))
-                        os._exit(0)
+                        os._exit(1)
                     else:
                         logger.fatal(
                             'Major error occurred when trying to execute a SQL statement within the sqlThread.'
@@ -615,10 +648,44 @@ class sqlThread(threading.Thread):
                             str(err))
                         logger.fatal('This program shall now abruptly exit!')
 
-                    os._exit(0)
+                    os._exit(1)
 
-                helper_sql.sqlReturnQueue.put((self.cur.fetchall(), rowcount))
+                helper_sql.sqlReturnQueue.put((rows, rowcount))
                 # helper_sql.sqlSubmitQueue.task_done()
+
+    def _execute_with_retry(self, item, parameters, attempts=3):
+        """
+        Run one statement and pull its rows, retrying a transient lock.
+
+        ``fetchall()`` happens **here**, inside the caller's try, not after
+        it. sqlite reports row-level errors lazily at fetch time rather than
+        at execute time -- the UTF-8 decode of a TEXT column, and "database
+        disk image is malformed" on a corrupt page. With the fetch outside
+        the guard, ``execute()`` succeeded, ``fetchall()`` raised, and the
+        thread's ``run()`` simply returned: every caller then blocked
+        forever on an untimed ``sqlReturnQueue.get()`` while holding
+        ``sql_lock``, including ``doCleanShutdown``'s own SELECT. The daemon
+        survived four SIGTERMs and needed SIGKILL, with nothing logged.
+
+        The retry covers SQLITE_BUSY/SQLITE_LOCKED left over after
+        ``busy_timeout`` has already elapsed. Being killed by a lock someone
+        else held for half a minute is a poor outcome for a node that has
+        been up for months, and every other exit from this loop is fatal.
+        """
+        for attempt in range(attempts):
+            try:
+                self.cur.execute(item, parameters)
+                rowcount = self.cur.rowcount
+                return self.cur.fetchall(), rowcount
+            except sqlite3.OperationalError as err:
+                transient = str(err) in (
+                    'database is locked', 'database table is locked')
+                if not transient or attempt == attempts - 1:
+                    raise
+                logger.warning(
+                    'sqlite reported "%s" after busy_timeout; retrying'
+                    ' (%i of %i)', err, attempt + 1, attempts)
+                time.sleep(1)
 
     def create_function(self):
         # create_function

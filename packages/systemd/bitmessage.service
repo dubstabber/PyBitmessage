@@ -3,16 +3,48 @@ Description=Bitmessage Daemon
 After=network.target auditd.service
 
 [Service]
-ExecStart=/usr/bin/python2 /usr/src/PyBitmessage/src/bitmessagemain.py
-ExecReload=/bin/kill -HUP $MAINPID
-KillMode=process
+# -f (foreground), not the default detaching -d, and Type=simple to match.
+# Detaching leaves the fork grandfather as the process systemd tracks, where
+# default-disposition SIGTERM is ignored, so a stop could only ever escalate
+# to SIGKILL -- the same reasoning as the container (docs/modernization/PLAN.md).
+# It also removes the PIDFile race: with -f there is one process and systemd
+# owns it directly.
+ExecStart=/usr/bin/python3 /usr/src/PyBitmessage/src/bitmessagemain.py -f
+Type=simple
+
+# SIGTERM to the whole group. bitmessagemain dispatches shutdown to its own
+# thread precisely so the handler does not deadlock against the logging lock.
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStopSec=90
+
+# No ExecReload. bitmessagemain installs handlers for SIGINT and SIGTERM
+# only, so SIGHUP keeps its default disposition -- terminate. The previous
+# `ExecReload=/bin/kill -HUP $MAINPID` would have killed the daemon on
+# `systemctl reload`, without even running the clean shutdown.
+
 Restart=on-failure
-Type=forking
-PIDFile=/var/lib/bitmessage/.config/PyBitmessage/singleton.lock
+RestartSec=5
 User=bitmessage
 Group=nogroup
 WorkingDirectory=/var/lib/bitmessage
 Environment="HOME=/var/lib/bitmessage"
+
+# The daemon needs its own profile directory and nothing else on the disk.
+# keys.dat holds WIF private keys in plaintext.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/bitmessage
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=false
+UMask=0077
 
 [Install]
 WantedBy=multi-user.target

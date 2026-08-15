@@ -35,6 +35,59 @@ sql_ready = threading.Event()
    initialization is done)"""
 sql_timeout = 60
 """timeout for waiting for sql_ready in seconds"""
+sql_reply_poll = 1.0
+"""how often :func:`_await_reply` re-checks that the SQL thread is alive"""
+
+
+class SqlThreadGoneError(RuntimeError):
+    """
+    Raised when the SQL thread ended while a caller was waiting for it.
+
+    Better than the alternative, which was to block forever: `sqlQuery`
+    waits while holding the global `sql_lock`, so a single unanswered
+    query used to stop every other thread that touches the database --
+    including `shutdown.doCleanShutdown`, which issues a SELECT of its own.
+    That is how a dead SQL thread turned into a daemon that survived four
+    SIGTERMs and needed SIGKILL.
+    """
+
+
+def _require_sql_thread():
+    """
+    Refuse to queue work the SQL thread will never pick up.
+
+    This was ``assert sql_available``, which is stripped under ``python -O``
+    and, being an AssertionError, said nothing useful about what had
+    happened. It also only ever covered "the thread has not started yet" --
+    the flag was set True at thread start and never reset, so once the
+    thread died it kept passing. It is now cleared when the thread ends, so
+    this is a live check rather than a start-up one.
+    """
+    if not sql_available:
+        raise SqlThreadGoneError(
+            'The SQL thread is not running, so this query cannot be'
+            ' answered. See debug.log for the error that ended it.')
+
+
+def _await_reply():
+    """
+    Wait for the SQL thread's reply, giving up if that thread is gone.
+
+    Deliberately not ``sqlReturnQueue.get(timeout=N)``: a deadline on the
+    query itself would abort legitimately slow statements on a large
+    ``messages.dat``. Keying on `sql_available` instead means an honest
+    slow query waits as long as it needs to, and only a thread that has
+    actually ended produces an error.
+    """
+    while True:
+        try:
+            return sqlReturnQueue.get(timeout=sql_reply_poll)
+        except queue.Empty:
+            if not sql_available:
+                raise SqlThreadGoneError(
+                    'The SQL thread is no longer running, so this query can'
+                    ' never be answered. See debug.log for the error that'
+                    ' ended it.') from None
 
 
 def sqlQuery(sql_statement, *args):
@@ -45,7 +98,7 @@ def sqlQuery(sql_statement, *args):
     :param list args: SQL query parameters
     :rtype: list
     """
-    assert sql_available
+    _require_sql_thread()
     # `with`, not acquire/release: anything raising in between (or a
     # reply that never arrives) used to leave the lock held, and every
     # other thread that touches the database then blocked forever -- one
@@ -59,7 +112,7 @@ def sqlQuery(sql_statement, *args):
             sqlSubmitQueue.put(args[0])
         else:
             sqlSubmitQueue.put(args)
-        queryreturn, _ = sqlReturnQueue.get()
+        queryreturn, _ = _await_reply()
 
     return queryreturn
 
@@ -68,7 +121,7 @@ def sqlExecuteChunked(sql_statement, idCount, *args):
     """Execute chunked SQL statement to avoid argument limit"""
     # SQLITE_MAX_VARIABLE_NUMBER,
     # unfortunately getting/setting isn't exposed to python
-    assert sql_available
+    _require_sql_thread()
     sqlExecuteChunked.chunkSize = 999
 
     if idCount == 0 or idCount > len(args):
@@ -90,7 +143,7 @@ def sqlExecuteChunked(sql_statement, idCount, *args):
             sqlSubmitQueue.put(
                 args[0:len(args) - idCount] + chunk_slice
             )
-            ret_val = sqlReturnQueue.get()
+            ret_val = _await_reply()
             total_row_count += ret_val[1]
         sqlSubmitQueue.put('commit')
     return total_row_count
@@ -98,7 +151,7 @@ def sqlExecuteChunked(sql_statement, idCount, *args):
 
 def sqlExecute(sql_statement, *args):
     """Execute SQL statement (optionally with arguments)"""
-    assert sql_available
+    _require_sql_thread()
     with sql_lock:
         sqlSubmitQueue.put(sql_statement)
 
@@ -106,7 +159,7 @@ def sqlExecute(sql_statement, *args):
             sqlSubmitQueue.put('')
         else:
             sqlSubmitQueue.put(args)
-        _, rowcount = sqlReturnQueue.get()
+        _, rowcount = _await_reply()
         sqlSubmitQueue.put('commit')
     return rowcount
 
@@ -122,7 +175,7 @@ def sqlExecuteScript(sql_statement):
 
 def sqlStoredProcedure(procName):
     """Schedule procName to be run"""
-    assert sql_available
+    _require_sql_thread()
     with sql_lock:
         sqlSubmitQueue.put(procName)
         if procName == "exit":
@@ -144,11 +197,11 @@ class SqlBulkExecute(object):
     @staticmethod
     def execute(sql_statement, *args):
         """Used for statements that do not return results."""
-        assert sql_available
+        _require_sql_thread()
         sqlSubmitQueue.put(sql_statement)
 
         if args == ():
             sqlSubmitQueue.put('')
         else:
             sqlSubmitQueue.put(args)
-        sqlReturnQueue.get()
+        _await_reply()
