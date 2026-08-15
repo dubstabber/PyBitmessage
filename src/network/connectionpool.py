@@ -355,17 +355,44 @@ class BMConnectionPool(object):
                         continue
 
                     try:
-                        if chosen.host.endswith(".onion") and Proxy.onion_proxy:
-                            if onionsocksproxytype == "SOCKS5":
-                                self.addConnection(Socks5BMConnection(chosen))
-                            elif onionsocksproxytype == "SOCKS4a":
-                                self.addConnection(Socks4aBMConnection(chosen))
+                        # Proxy.get_onion_proxy(), not Proxy.onion_proxy:
+                        # the latter is an *instance* property, so read from
+                        # class scope it is the property object -- always
+                        # truthy. Every .onion peer therefore entered the
+                        # dedicated-onion-proxy branch even with no onion
+                        # proxy configured, matched neither inner test
+                        # (onionsocksproxytype is absent from default.ini and
+                        # defaults to ''), and was dropped on the floor: no
+                        # connection, no log, after chooseConnection had
+                        # already paid to select it. A node with Tor running
+                        # and 18 onion peers known made zero onion
+                        # connections and reported nothing.
+                        is_onion = chosen.host.endswith(".onion")
+                        onion_proxy = Proxy.get_onion_proxy()
+                        if is_onion and onion_proxy and onionsocksproxytype \
+                                in ("SOCKS5", "SOCKS4a"):
+                            connection_class = (
+                                Socks5BMConnection
+                                if onionsocksproxytype == "SOCKS5"
+                                else Socks4aBMConnection)
                         elif socksproxytype == "SOCKS5":
-                            self.addConnection(Socks5BMConnection(chosen))
+                            # Tor resolves and routes .onion natively over
+                            # SOCKS5, so the main proxy is the normal way to
+                            # reach onion peers when no dedicated one is set.
+                            connection_class = Socks5BMConnection
                         elif socksproxytype == "SOCKS4a":
-                            self.addConnection(Socks4aBMConnection(chosen))
+                            connection_class = Socks4aBMConnection
+                        elif is_onion:
+                            # Reachable only through a proxy; a direct
+                            # connect would just fail DNS. Skip it, but say
+                            # so rather than dropping it silently.
+                            logger.debug(
+                                'Skipping onion peer %s: no SOCKS proxy is'
+                                ' configured', chosen.host)
+                            continue
                         else:
-                            self.addConnection(TCPConnection(chosen))
+                            connection_class = TCPConnection
+                        self.addConnection(connection_class(chosen))
                     except socket.error as e:
                         if e.errno == errno.ENETUNREACH:
                             continue

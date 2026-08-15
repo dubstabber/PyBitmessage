@@ -80,6 +80,29 @@ class Proxy(AdvancedDispatcher):
             Proxy._validate_address(address)
         Proxy._onion_proxy = address
 
+    @classmethod
+    def get_onion_proxy(cls):
+        """
+        The onion-only proxy address, or ``None``.
+
+        Use this rather than reading ``Proxy.onion_proxy`` from class
+        scope. ``onion_proxy`` is an *instance* property, so on the class it
+        evaluates to the ``property`` object itself -- which is always
+        truthy. ``connectionpool.loop`` did exactly that, so every ``.onion``
+        peer took a branch meant for "a dedicated onion proxy is configured"
+        even when none was, and was then dropped without a connection or a
+        log line because the branch's inner tests did not match either.
+
+        The mirror of :meth:`set_proxy`'s warning: assigning to the class
+        replaces the descriptor, reading from the class returns it.
+        """
+        return Proxy._onion_proxy
+
+    @classmethod
+    def get_proxy(cls):
+        """The global proxy address. See :meth:`get_onion_proxy`."""
+        return Proxy._proxy
+
     @property
     def proxy(self):
         """Return proxy IP and port"""
