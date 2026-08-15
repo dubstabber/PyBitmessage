@@ -209,6 +209,86 @@ class APIError(xmlrpc_server.Fault):
         return "API Error %04i: %s" % (self.faultCode, self.faultString)
 
 
+def build_rpc_server(interface, port, attempts=50):
+    """
+    Build and bind the RPC server for the configured ``apivariant``.
+
+    Returns ``(server, bound_port)``. Raises whatever the last bind attempt
+    raised if none of *attempts* succeeded.
+
+    Module-level and returning the server rather than inline in
+    :meth:`singleAPI.run`, so a test can construct the real thing. It used
+    to be a nested class built inside ``run()``, which is why the
+    ``allow_none`` mismatch below shipped: the only test in reach drove a
+    stub ``socketserver.TCPServer`` and could not fail the way production
+    did.
+    """
+    try:
+        getattr(errno, 'WSAEADDRINUSE')
+    except AttributeError:
+        errno.WSAEADDRINUSE = errno.EADDRINUSE
+
+    RPCServerBase = xmlrpc_server.SimpleXMLRPCServer
+    ct = 'text/xml'
+    if config.safeGet('bitmessagesettings', 'apivariant') == 'json':
+        try:
+            from jsonrpclib.SimpleJSONRPCServer import \
+                SimpleJSONRPCServer as RPCServerBase
+        except ImportError:
+            logger.warning(
+                'jsonrpclib not available, failing back to XML-RPC')
+        else:
+            ct = 'application/json-rpc'
+
+    class StoppableRPCServer(RPCServerBase):
+        """A SimpleXMLRPCServer that honours state.shutdown"""
+        allow_reuse_address = True
+        content_type = ct
+
+        def serve_forever(self, poll_interval=None):
+            """Start the RPCServer"""
+            sql_ready.wait()
+            while state.shutdown == 0:
+                self.handle_request()
+
+    # allow_none: the by-id getters document "may also return None if
+    # message was not found", and the legacy variant renders that as json
+    # null. Without it the XML-RPC variant cannot marshal None at all and
+    # answers "cannot marshal None unless allow_none is enabled" for a
+    # simple miss.
+    #
+    # It must be conditional. jsonrpclib-pelix's SimpleJSONRPCServer
+    # descends from socketserver.TCPServer, not SimpleXMLRPCServer, and its
+    # __init__ takes no allow_none and no **kwargs -- so passing it
+    # unconditionally raised TypeError before any socket was bound, and
+    # `except socket.error` (i.e. OSError) did not catch it. The json
+    # variant's API thread died at startup and the daemon ran on with no
+    # control surface. jsonrpclib emits JSON null natively and needs no flag.
+    kwargs = {'encoding': 'UTF-8'}
+    if issubclass(StoppableRPCServer, xmlrpc_server.SimpleXMLRPCServer):
+        kwargs['allow_none'] = True
+
+    last_error = None
+    for attempt in range(attempts):
+        if attempt > 0:
+            logger.warning('Failed to start API listener on port %s', port)
+            port = random.randint(32767, 65535)  # nosec B311
+        try:
+            server = StoppableRPCServer(
+                (interface, port), BMXMLRPCRequestHandler, True, **kwargs)
+        except socket.error as e:
+            if e.errno not in (errno.EADDRINUSE, errno.WSAEADDRINUSE):
+                raise
+            last_error = e
+        else:
+            return server, server.socket.getsockname()[1]
+
+    # Every attempt was EADDRINUSE. Raising beats falling through: the old
+    # code left `se` unbound and the next statement failed with NameError,
+    # which named neither the port nor the cause.
+    raise last_error
+
+
 # This thread, of which there is only one, runs the API.
 class singleAPI(StoppableThread):
     """API thread"""
@@ -250,63 +330,22 @@ class singleAPI(StoppableThread):
             return
 
         try:
-            getattr(errno, 'WSAEADDRINUSE')
-        except AttributeError:
-            errno.WSAEADDRINUSE = errno.EADDRINUSE
+            se, bound_port = build_rpc_server(interface, port)
+        except Exception:
+            # Log before it leaves this thread. threading.excepthook (6.2)
+            # would catch it now too, but the API is a headless node's only
+            # control surface, so it is worth naming the variant that
+            # failed rather than leaving the operator to read a traceback.
+            logger.critical(
+                'The API server could not be started under apivariant %r.'
+                ' This node has no control surface.',
+                config.safeGet('bitmessagesettings', 'apivariant'))
+            raise
 
-        RPCServerBase = xmlrpc_server.SimpleXMLRPCServer
-        ct = 'text/xml'
-        if config.safeGet(
-                'bitmessagesettings', 'apivariant') == 'json':
-            try:
-                from jsonrpclib.SimpleJSONRPCServer import \
-                    SimpleJSONRPCServer as RPCServerBase
-            except ImportError:
-                logger.warning(
-                    'jsonrpclib not available, failing back to XML-RPC')
-            else:
-                ct = 'application/json-rpc'
-
-        # Nested class. FIXME not found a better solution.
-        class StoppableRPCServer(RPCServerBase):
-            """A SimpleXMLRPCServer that honours state.shutdown"""
-            allow_reuse_address = True
-            content_type = ct
-
-            def serve_forever(self, poll_interval=None):
-                """Start the RPCServer"""
-                sql_ready.wait()
-                while state.shutdown == 0:
-                    self.handle_request()
-
-        for attempt in range(50):
-            try:
-                if attempt > 0:
-                    logger.warning(
-                        'Failed to start API listener on port %s', port)
-                    port = random.randint(32767, 65535)  # nosec B311
-                # allow_none: the by-id getters document "may also return
-                # None if message was not found", and the legacy variant
-                # renders that as json null. Without this the XML-RPC
-                # variant could not marshal it at all and answered
-                # "cannot marshal None unless allow_none is enabled"
-                # for a simple miss.
-                se = StoppableRPCServer(
-                    (config.get(
-                        'bitmessagesettings', 'apiinterface'),
-                     port),
-                    BMXMLRPCRequestHandler, True, encoding='UTF-8',
-                    allow_none=True)
-            except socket.error as e:
-                if e.errno in (errno.EADDRINUSE, errno.WSAEADDRINUSE):
-                    continue
-            else:
-                if attempt > 0:
-                    logger.warning('Setting apiport to %s', port)
-                    config.set(
-                        'bitmessagesettings', 'apiport', str(port))
-                    config.save()
-                break
+        if bound_port != port:
+            logger.warning('Setting apiport to %s', bound_port)
+            config.set('bitmessagesettings', 'apiport', str(bound_port))
+            config.save()
 
         se.register_instance(BMRPCDispatcher())
         se.register_introspection_functions()

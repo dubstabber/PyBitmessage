@@ -20,6 +20,16 @@ These tests drive a real HTTP request through the handler with a stub
 dispatcher of each flavor, and additionally assert the byte-correctness of
 ``Content-length`` for non-ASCII payloads (character counting truncates the
 body from the client's point of view).
+
+**Scope, learned the hard way.** The stub below is a
+``socketserver.TCPServer``, so these tests exercise the *response
+marshalling* only -- they are structurally incapable of catching a
+regression in how the real server is *constructed*. One shipped: Phase 4.8
+added an unconditional ``allow_none=True``, which jsonrpclib-pelix's
+constructor does not accept, and the ``json`` variant's API thread died
+before binding a socket while this file stayed green. Real-server
+construction is covered by ``test_api_rpc_server_construction.py``
+(Phase 6.5); keep both.
 """
 
 import http.client
