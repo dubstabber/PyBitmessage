@@ -485,3 +485,96 @@ def test_tightening_does_not_follow_a_symlink_out_of_the_profile(tmp_path):
     helper_startup.tighten_profile_permissions(str(profile) + os.sep)
 
     assert mode_of(outside) == 0o644, 'it followed the link out of the profile'
+
+
+def test_a_completed_write_is_not_reported_as_a_failure(tmp_path):
+    """
+    The directory fsync is best effort, and must stay that way.
+
+    By the time it runs, the bytes are written, fsynced and renamed into
+    place -- the write has *succeeded*. Raising there reports a completed
+    write as a failure to a caller that has no way to tell the difference.
+
+    The consequence was this project's worst failure shape. Unguarded, a
+    profile directory that is writable but not readable (mode 0300) makes
+    ``os.open(directory, O_RDONLY)`` raise ``PermissionError``, which
+    escapes ``saveKnownNodes()`` into ``doCleanShutdown()``, kills the
+    non-daemon shutdown thread before ``os._exit()``, and leaves a daemon
+    that ignores SIGTERM. Reproduced on a real sandboxed daemon during the
+    Phase 6 review: four SIGTERMs ignored, SIGKILL required, and the
+    pre-6.8 writer (a plain ``open()``) succeeded on the same directory.
+
+    ``os.open`` on a directory also always fails on Windows.
+
+    Until this test existed, deleting the try/except left the entire
+    694-test suite green -- verified by mutation.
+    """
+    profile = tmp_path / 'profile'
+    profile.mkdir()
+    target = profile / 'keys.dat'
+
+    os.chmod(profile, 0o300)          # writable, not readable
+    try:
+        with paths.writeAtomically(str(target)) as handle:
+            handle.write('[bitmessagesettings]\nsettingsversion = 11\n')
+    finally:
+        os.chmod(profile, 0o700)
+
+    assert target.exists(), 'the write did not land'
+    assert 'settingsversion' in target.read_text()
+
+
+def test_a_failing_directory_fsync_does_not_propagate(tmp_path, monkeypatch):
+    """
+    The portable form of the same contract, independent of filesystem
+    permissions -- this is what Windows does on every save.
+    """
+    real_open = os.open
+
+    def refuse_directories(path, flags, *args, **kwargs):
+        if os.path.isdir(path):
+            raise OSError(13, 'Permission denied')
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, 'open', refuse_directories)
+
+    target = tmp_path / 'knownnodes.dat'
+    with paths.writeAtomically(str(target)) as handle:
+        handle.write('[]')
+
+    assert target.read_text() == '[]'
+
+
+def test_a_real_write_failure_is_still_reported(tmp_path):
+    """
+    The guard must not swallow genuine failures -- only the post-rename
+    durability step. An exception from the caller's own write still
+    propagates, and the original file survives (pinned above too).
+    """
+    target = tmp_path / 'keys.dat'
+    with pytest.raises(ValueError):
+        with paths.writeAtomically(str(target)) as handle:
+            handle.write('partial')
+            raise ValueError('caller failed')
+    assert not target.exists()
+
+
+def test_the_mode_argument_is_honoured(tmp_path):
+    """
+    Pin ``writeAtomically``'s mode contract.
+
+    Both current callers use the 0600 default, which ``mkstemp`` supplies
+    anyway -- so deleting the ``os.chmod`` is an *equivalent mutant* for
+    them and no existing test can kill it. This asserts the parameter
+    itself, so the intent survives a future caller that passes something
+    else.
+    """
+    target = tmp_path / 'other.dat'
+    with paths.writeAtomically(str(target), mode=0o640) as handle:
+        handle.write('x')
+    assert mode_of(target) == 0o640
+
+    default = tmp_path / 'default.dat'
+    with paths.writeAtomically(str(default)) as handle:
+        handle.write('x')
+    assert mode_of(default) == 0o600

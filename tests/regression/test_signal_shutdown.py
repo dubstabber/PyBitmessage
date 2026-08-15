@@ -104,3 +104,115 @@ def test_shutdown_completes_while_the_logging_lock_is_held(
     assert finished.wait(10), (
         'shutdown never completed after the logging lock was released --'
         ' it must have been running inline on this thread')
+
+
+class _Exited(BaseException):
+    """os._exit stand-in, so the test process survives."""
+
+    def __init__(self, status):
+        self.status = status
+        super().__init__('os._exit(%r)' % status)
+
+
+@pytest.fixture
+def exit_recorder(monkeypatch):
+    """
+    Capture os._exit instead of killing the test runner, and restore
+    ``state.shutdown``.
+
+    doCleanShutdown sets ``state.shutdown = 1`` on entry and normally never
+    returns, so with os._exit faked the flag leaks into every later test.
+    That is not theoretical: it made
+    ``test_sql_thread_resilience.py::test_a_transient_lock_is_retried``
+    fail in a full run and pass alone, because Phase 6.7's retry
+    deliberately abandons itself once a shutdown is in progress. Module
+    globals leaking between tests is the single most common test defect in
+    this repo -- see tests/conftest.py's api-throttle fixture and
+    test_sql_thread_resilience's queue isolation.
+    """
+    import shutdown
+    import state
+
+    saved = state.shutdown
+
+    def fake_exit(status):
+        raise _Exited(status)
+
+    monkeypatch.setattr(shutdown.os, '_exit', fake_exit)
+    try:
+        yield fake_exit
+    finally:
+        state.shutdown = saved
+
+
+def test_a_failing_shutdown_step_still_reaches_the_exit(
+        fake_app, exit_recorder, monkeypatch):
+    """
+    doCleanShutdown must exit even when one of its steps raises.
+
+    It runs on a **non-daemon** thread dispatched by signal_handler, so an
+    escaping exception kills that thread before ``os._exit()``. The
+    non-daemon SQL thread then holds the interpreter open, and
+    ``bitmessagemain``'s one-shot ``_shutdown_started`` latch turns every
+    later SIGTERM into a no-op: the daemon can only be SIGKILLed.
+
+    That is not hypothetical. The Phase 6 review reproduced it on a real
+    sandboxed daemon by making the profile directory mode 0300: the
+    directory ``fsync`` in ``paths.writeAtomically`` raised
+    ``PermissionError``, which escaped ``saveKnownNodes()`` -> this
+    function, and the daemon survived four SIGTERMs.
+
+    Until this test existed, deleting the try/except left the entire
+    694-test suite green -- verified by mutation.
+    """
+    import shutdown
+
+    cleaned = []
+    monkeypatch.setattr(
+        fake_app.thisapp, 'cleanup', lambda: cleaned.append(True),
+        raising=False)
+
+    def explode():
+        raise PermissionError(13, 'Permission denied')
+
+    monkeypatch.setattr(shutdown, '_shutdownSteps', explode)
+
+    with pytest.raises(_Exited) as exc:
+        shutdown.doCleanShutdown()
+
+    assert exc.value.status != 0, (
+        'a failed shutdown must not report success; systemd Restart='
+        'on-failure reads 0 as an intentional stop')
+    assert cleaned, (
+        'singleton.lock was left behind -- the next start will refuse to run')
+
+
+def test_a_failing_cleanup_still_reaches_the_exit(
+        fake_app, exit_recorder, monkeypatch):
+    """
+    Belt and braces: even the lock-file removal is best effort. Exiting is
+    the whole point of the function.
+    """
+    import shutdown
+
+    def explode():
+        raise OSError('disk gone')
+
+    monkeypatch.setattr(shutdown, '_shutdownSteps', explode)
+    monkeypatch.setattr(
+        fake_app.thisapp, 'cleanup', explode, raising=False)
+
+    with pytest.raises(_Exited) as exc:
+        shutdown.doCleanShutdown()
+    assert exc.value.status != 0
+
+
+def test_a_clean_run_still_exits_zero(fake_app, exit_recorder, monkeypatch):
+    """Characterisation: the happy path is unchanged."""
+    import shutdown
+
+    monkeypatch.setattr(shutdown, '_shutdownSteps', lambda: None)
+
+    with pytest.raises(_Exited) as exc:
+        shutdown.doCleanShutdown()
+    assert exc.value.status == 0

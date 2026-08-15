@@ -227,3 +227,64 @@ def test_a_constructor_mismatch_is_not_silently_swallowed(
 
     with pytest.raises(TypeError):
         api_module.build_rpc_server('127.0.0.1', 0, attempts=3)
+
+
+def test_a_non_xmlrpc_base_never_receives_allow_none(apivariant, monkeypatch):
+    """
+    The fix, tested **without** the optional ``json`` extra.
+
+    Every other test of this defect is behind
+    ``skipif(not HAVE_JSONRPCLIB)``. That is precisely the environment the
+    bug shipped in and survived four phases of: a suite that skips is a
+    suite that reports green while asserting nothing. A mutation audit
+    confirmed it -- restoring the unconditional ``allow_none=True`` left
+    the whole suite passing on a machine without jsonrpclib.
+
+    So: stand in a fake base class with jsonrpclib-pelix's actual shape --
+    a ``socketserver.TCPServer`` subclass, **not** a ``SimpleXMLRPCServer``
+    one, whose ``__init__`` accepts no ``allow_none`` and no ``**kwargs`` --
+    and require that ``build_rpc_server`` constructs it successfully. This
+    runs everywhere.
+    """
+    import sys
+    import types
+
+    seen = {}
+
+    class FakeJSONRPCServer(socketserver.TCPServer):
+        """The MRO and signature that broke it: no allow_none anywhere."""
+
+        allow_reuse_address = True
+
+        def __init__(self, addr, requestHandler=None, logRequests=True,
+                     encoding=None, bind_and_activate=True):
+            seen['encoding'] = encoding
+            socketserver.TCPServer.__init__(
+                self, addr, requestHandler,
+                bind_and_activate=bind_and_activate)
+
+        def register_instance(self, _instance):
+            pass
+
+        def register_introspection_functions(self):
+            pass
+
+    module = types.ModuleType('jsonrpclib.SimpleJSONRPCServer')
+    module.SimpleJSONRPCServer = FakeJSONRPCServer
+    package = types.ModuleType('jsonrpclib')
+    package.SimpleJSONRPCServer = module
+    monkeypatch.setitem(sys.modules, 'jsonrpclib', package)
+    monkeypatch.setitem(sys.modules, 'jsonrpclib.SimpleJSONRPCServer', module)
+
+    apivariant('json')
+    server, port = api_module.build_rpc_server('127.0.0.1', 0)
+    try:
+        assert isinstance(server, FakeJSONRPCServer), (
+            'the fake base was not used, so this test proved nothing')
+        assert not isinstance(server, xmlrpc_server.SimpleXMLRPCServer)
+        assert server.content_type == 'application/json-rpc'
+        assert port == server.socket.getsockname()[1] != 0
+        assert seen.get('encoding') == 'UTF-8', (
+            'encoding must still be passed to every base')
+    finally:
+        server.server_close()
