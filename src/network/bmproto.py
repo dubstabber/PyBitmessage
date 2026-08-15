@@ -275,6 +275,33 @@ class BMProto(AdvancedDispatcher, ObjectTracker):
                 isArray = False
             elif i in "Ll" and size is None:
                 size = self.decode_payload_varint()
+                # This varint is chosen freely by the peer in 0..2**64-1,
+                # and the loop below counts it down one element at a time.
+                # The fixed-width tokens (H/I/Q) raise struct.error on an
+                # exhausted buffer and are caught upstream, but `v` and `s`
+                # never raise -- decodeVarint on an empty slice returns
+                # (0, 0) and a slice past the end returns b'' -- so an
+                # absurd count simply ran forever, appending. A 93-byte
+                # `version` frame, which state_bm_command accepts *before*
+                # the handshake completes, pinned a ReceiveQueue worker for
+                # the life of the process while RSS climbed.
+                #
+                # Every element such a count can introduce costs at least
+                # one byte (`v` >= 1, the fixed-width tokens >= 1, `Ns`
+                # exactly N >= 1) and where `l` precedes `s` the count *is*
+                # a byte length, so a count exceeding the bytes actually
+                # left can never describe a well-formed message.
+                # payloadLength is already capped at MAX_MESSAGE_SIZE by
+                # state_bm_header, so this rejects nothing legal -- which
+                # is why it is the right bound rather than a per-command
+                # MAX_*_COUNT that would have to be kept in sync.
+                if size > self.payloadLength - self.payloadOffset:
+                    logger.debug(
+                        'Array/length varint %i exceeds the %i bytes'
+                        ' remaining of %i', size,
+                        self.payloadLength - self.payloadOffset,
+                        self.payloadLength)
+                    raise BMProtoInsufficientDataError()
                 isArray = i == "L"
             elif size is not None:
                 if isArray:
@@ -315,6 +342,18 @@ class BMProto(AdvancedDispatcher, ObjectTracker):
                 size = None
             else:
                 size = None
+            # This check used to sit after the loop, where it was
+            # unreachable dead code: `while True` has exactly one exit, the
+            # `return` at depth 0, so control never fell past it. Run it per
+            # token instead. It catches the counts the clamp above cannot --
+            # an `l32s` whose element width walks the offset past the end a
+            # slice at a time, and any parse that silently overran and would
+            # otherwise have *returned successfully* with a garbage result.
+            if self.payloadOffset > self.payloadLength:
+                logger.debug(
+                    'Insufficient data %i/%i',
+                    self.payloadOffset, self.payloadLength)
+                raise BMProtoInsufficientDataError()
             for depth in range(len(parserStack) - 1, -1, -1):
                 parserStack[depth][4] += 1
                 if parserStack[depth][4] >= len(parserStack[depth][3]):
@@ -337,11 +376,6 @@ class BMProto(AdvancedDispatcher, ObjectTracker):
                         continue
                     break
                 break
-        if self.payloadOffset > self.payloadLength:
-            logger.debug(
-                'Insufficient data %i/%i',
-                self.payloadOffset, self.payloadLength)
-            raise BMProtoInsufficientDataError()
 
     def bm_command_error(self):
         """Decode an error message and log it"""
