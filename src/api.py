@@ -553,19 +553,7 @@ class BMXMLRPCRequestHandler(xmlrpc_server.SimpleXMLRPCRequestHandler):
             self.report_404()
             return
 
-        # Refuse a source that has been failing authentication, before
-        # doing any work for it. This is the throttle that used to be
-        # time.sleep(2) inside the handler -- which, on a single-threaded
-        # serve loop, charged every other caller for it too.
         peer = self.client_address[0]
-        if should_throttle(peer):
-            logger.warning(
-                'Refusing API request from %s: too many failed'
-                ' authentication attempts', peer)
-            self.send_response(http_client.TOO_MANY_REQUESTS)
-            self.send_header('Retry-After', str(AUTH_FAILURE_PENALTY))
-            self.end_headers()
-            return
 
         # Validate content-length before reading a byte of the body. It was
         # int(self.headers["content-length"]) with no guard -- a missing
@@ -620,8 +608,26 @@ class BMXMLRPCRequestHandler(xmlrpc_server.SimpleXMLRPCRequestHandler):
                 # cost 20 s of total API availability -- the throttle was a
                 # self-DoS lever, already noted in
                 # docs/modernization/04-protocol-and-api.md.
+                #
+                # The check runs HERE, after authentication, and not before
+                # the body read where it started out. The key is the peer
+                # address, and the API binds 127.0.0.1 by default -- so
+                # every local process collapses to one key. Checking first
+                # meant a cron job with a stale password locked the
+                # operator's own correct credentials out of the daemon's
+                # only control surface for 60 s, and made clear_auth_failures
+                # unreachable so nothing could clear it early. A caller who
+                # authenticates successfully must always get through.
                 record_auth_failure(peer)
-                self.send_response(http_client.UNAUTHORIZED)
+                if should_throttle(peer):
+                    logger.warning(
+                        'Throttling API requests from %s: too many failed'
+                        ' authentication attempts', peer)
+                    self.send_response(http_client.TOO_MANY_REQUESTS)
+                    self.send_header(
+                        'Retry-After', str(AUTH_FAILURE_PENALTY))
+                else:
+                    self.send_response(http_client.UNAUTHORIZED)
                 self.end_headers()
                 return
                 # "RPC Username or password incorrect or HTTP header"

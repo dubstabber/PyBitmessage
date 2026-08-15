@@ -198,13 +198,24 @@ def test_rejection_is_still_throttled(api_credentials):
     is where someone would look.
     """
     api_module.reset_auth_failures()
-    for _ in range(api_module.AUTH_FAILURE_ALLOWANCE):
+    # The failure is counted first, then the throttle consulted, so the
+    # ALLOWANCE-th bad attempt is itself the one refused.
+    for _ in range(api_module.AUTH_FAILURE_ALLOWANCE - 1):
         assert _request(_basic('apiuser', 'wrong')) == 401
 
     assert _request(_basic('apiuser', 'wrong')) == 429, (
         'repeated bad credentials from one source are no longer refused')
     assert not api_credentials, (
         'the throttle is being paid in sleep() on the serve thread again')
+
+    # ...and the throttle must never lock out a caller who is right. The
+    # check runs after authentication precisely so this holds: all local
+    # processes share the key '127.0.0.1', so checking first meant one
+    # stale-password cron job locked the operator out of the daemon's only
+    # control surface.
+    assert _request(_basic('apiuser', 'p4ss:w0rd')) == 200, (
+        'correct credentials were refused because another caller from the '
+        'same address had been failing')
 
 
 def test_wrong_username_rejected(api_credentials):

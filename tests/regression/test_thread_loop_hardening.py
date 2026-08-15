@@ -205,41 +205,68 @@ def test_discovered_peers_is_bounded():
 
 def test_concurrent_discovery_and_reaping_do_not_raise():
     """
-    The race, pinned. A dict comprehension over discoveredPeers while
-    udp.py inserts into it raises RuntimeError: dictionary changed size
-    during iteration. Reproduced at ~0.77 errors per insert against a
-    spinning reader -- vanishingly unlikely at the real 300 s cadence, but
-    free to make impossible.
+    The race, pinned -- properly this time.
+
+    The first version of this test was vacuous: the reader called
+    ``reapDiscoveredPeers(time.time() + 1)``, which expires *every* entry, so
+    the dict was emptied on each pass and there was never a populated
+    iteration to race against. Measured with the lock removed from
+    ``reapDiscoveredPeers``: **0** reader errors, i.e. it passed on exactly
+    the code it exists to reject. It also collected errors only from the
+    reader, while the mutation actually killed the *writer* with a KeyError.
+
+    So: pre-fill with future-dated entries, reap at an expiry that keeps them
+    (forcing a real iteration over a large dict), collect exceptions from
+    both threads, and assert both threads survive. Verified to go red with
+    the lock removed and green at HEAD.
     """
     saved = dict(state.discoveredPeers)
     errors = []
     stop = threading.Event()
 
-    def writer():
-        n = 0
-        while not stop.is_set():
-            state.addDiscoveredPeer(Peer('10.1.%d.%d' % (n // 256 % 256,
-                                                         n % 256), 8444))
-            n += 1
-
-    def reader():
-        while not stop.is_set():
-            try:
-                state.reapDiscoveredPeers(time.time() + 1)
-            except RuntimeError as exc:
-                errors.append(exc)
-
     try:
         state.discoveredPeers.clear()
+        # Future-dated, so the reaper below iterates them all and deletes
+        # none -- the populated-dict window the mutation needs to be seen.
+        future = time.time() + 3600
+        for n in range(500):
+            state.discoveredPeers[Peer('10.2.%d.%d' % (n // 256, n % 256),
+                                       8444)] = future
+
+        def writer():
+            n = 0
+            while not stop.is_set():
+                try:
+                    state.addDiscoveredPeer(
+                        Peer('10.3.%d.%d' % (n // 256 % 256, n % 256), 8444),
+                        seen=future)
+                except Exception as exc:  # noqa: B036
+                    errors.append(('writer', exc))
+                    return
+                n += 1
+
+        def reader():
+            while not stop.is_set():
+                try:
+                    state.reapDiscoveredPeers(0)
+                except Exception as exc:  # noqa: B036
+                    errors.append(('reader', exc))
+                    return
+
         threads = [threading.Thread(target=writer),
                    threading.Thread(target=reader)]
         for thread in threads:
             thread.start()
         time.sleep(1.0)
+        alive = [thread.is_alive() for thread in threads]
         stop.set()
         for thread in threads:
             thread.join(10)
+
         assert not errors, errors[:3]
+        assert all(alive), (
+            'a thread died during the race: %s' % list(zip(
+                ['writer', 'reader'], alive)))
     finally:
         stop.set()
         state.discoveredPeers.clear()

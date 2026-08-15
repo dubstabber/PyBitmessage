@@ -26,6 +26,42 @@ def doCleanShutdown():
         if thread.is_alive() and isinstance(thread, StoppableThread):
             thread.stopThread()
 
+    # From here on every step is best-effort. Exiting is the whole point of
+    # this function, and it runs on a non-daemon thread dispatched from the
+    # signal handler -- so any exception that escapes kills that thread
+    # before os._exit(), leaves the non-daemon SQL thread holding the
+    # interpreter open, and bitmessagemain's one-shot _shutdown_started
+    # makes every later SIGTERM a no-op. The result is a daemon that
+    # ignores SIGTERM forever and needs SIGKILL, which is this project's
+    # signature failure and has now been shipped three times: the logging
+    # deadlock, the Qt quit() refusal, and (during Phase 6 review) a
+    # PermissionError from the directory fsync in paths.writeAtomically.
+    try:
+        _shutdownSteps()
+    except Exception:  # pylint: disable=broad-exception-caught
+        logger.critical(
+            'Clean shutdown failed; exiting anyway', exc_info=True)
+        if state.thisapp.daemon or not state.enableGUI:
+            try:
+                state.thisapp.cleanup()
+            except Exception:  # pylint: disable=broad-exception-caught
+                logger.critical('Could not remove the lock file',
+                                exc_info=True)
+            os._exit(1)  # pylint: disable=protected-access
+        return
+
+    if state.thisapp.daemon or not state.enableGUI:
+        logger.info('Clean shutdown complete.')
+        state.thisapp.cleanup()
+        os._exit(0)  # pylint: disable=protected-access
+    else:
+        logger.info('Core shutdown complete.')
+    for thread in threading.enumerate():
+        logger.debug('Thread %s still running', thread.name)
+
+
+def _shutdownSteps():
+    """The best-effort half of :func:`doCleanShutdown`."""
     UISignalQueue.put((
         'updateStatusBar',
         'Saving the knownNodes list of peers to disk...'))
@@ -79,12 +115,3 @@ def doCleanShutdown():
                 q.task_done()
             except queue.Empty:
                 break
-
-    if state.thisapp.daemon or not state.enableGUI:
-        logger.info('Clean shutdown complete.')
-        state.thisapp.cleanup()
-        os._exit(0)  # pylint: disable=protected-access
-    else:
-        logger.info('Core shutdown complete.')
-    for thread in threading.enumerate():
-        logger.debug('Thread %s still running', thread.name)

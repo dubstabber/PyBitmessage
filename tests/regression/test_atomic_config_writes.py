@@ -311,11 +311,27 @@ def test_a_foreground_daemon_runs_at_an_owner_only_umask(tmp_path):
     """
     home = tmp_path / 'home'
     home.mkdir()
+    # A POPULATED profile, and the script must NOT call
+    # _set_owner_only_umask() itself. The first version did both wrong: it
+    # invoked the function explicitly, so deleting the module-level call it
+    # exists to pin left the whole 668-test suite green. And on a *fresh*
+    # profile helper_startup's first-run branch sets the umask anyway, so
+    # even without the explicit call the mutant still printed 0077 -- only
+    # a second start against an existing profile exposes it.
+    (home / 'keys.dat').write_text(
+        '[bitmessagesettings]\nsettingsversion = 11\ndontconnect = true\n')
     script = (
-        "import pathmagic, os, sys\n"
+        "import os, sys\n"
+        # Loosen it FIRST. A subprocess inherits the parent's umask, and by
+        # the time this runs some other test has almost certainly imported
+        # bitmessagemain into the pytest process -- which sets it to 0077
+        # there. Without this line the child starts at 0077 no matter what
+        # the module does, and the test passes on code with the call
+        # deleted. Verified: it did.
+        "os.umask(0o022)\n"
         "sys.argv = ['bitmessagemain.py', '-f']\n"
-        "import bitmessagemain\n"
-        "bitmessagemain._set_owner_only_umask()\n"
+        "import pathmagic\n"
+        "import bitmessagemain  # noqa: F401 -- import must set the umask\n"
         "current = os.umask(0o022)\n"
         "print('UMASK=%04o' % current)\n"
     )
@@ -445,3 +461,27 @@ def test_tightening_survives_an_unreadable_profile(tmp_path):
 
     helper_startup.tighten_profile_permissions(
         str(tmp_path / 'does-not-exist') + os.sep)
+
+
+def test_tightening_does_not_follow_a_symlink_out_of_the_profile(tmp_path):
+    """
+    os.stat and os.chmod both follow symlinks, and this routine chmods by
+    name while walking os.listdir. A link named like a sensitive file must
+    be skipped, not followed.
+
+    Not a privilege boundary -- anyone who can drop a link in the profile
+    already has the keys -- but a directory walker that chmods things
+    outside the directory it was pointed at is wrong on its own terms.
+    """
+    import helper_startup
+
+    profile = tmp_path / 'profile'
+    profile.mkdir(mode=0o700)
+    outside = tmp_path / 'outside.txt'
+    outside.write_text('not mine to touch')
+    os.chmod(outside, 0o644)
+    os.symlink(str(outside), str(profile / 'keys.dat.bak'))
+
+    helper_startup.tighten_profile_permissions(str(profile) + os.sep)
+
+    assert mode_of(outside) == 0o644, 'it followed the link out of the profile'

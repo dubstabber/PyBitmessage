@@ -242,13 +242,16 @@ def test_a_transient_lock_is_retried_then_succeeds(tmp_path, monkeypatch):
     """
     thread = make_thread(tmp_path / 'busy.dat', rows=["'ok'"])
     cursor = FlakyCursor(
-        thread.cur, sqlite3.OperationalError('database is locked'), failures=2)
+        thread.cur, sqlite3.OperationalError('database is locked'), failures=1)
     thread.cur = cursor
     monkeypatch.setattr(time, 'sleep', lambda _: None)
     try:
         rows, _ = thread._execute_with_retry("SELECT subject FROM sent", '')
         assert rows == [('ok',)]
-        assert cursor.calls == 3, 'it should have retried twice'
+        # Two attempts, not three: busy_timeout is an uninterruptible 30 s
+        # C-level wait held under sql_lock, so three attempts came to ~92 s
+        # -- past the TimeoutStopSec=90 shipped in the same commit.
+        assert cursor.calls == 2, 'it should have retried once'
     finally:
         thread.conn.close()
 
@@ -265,6 +268,29 @@ def test_a_persistent_lock_eventually_gives_up(tmp_path, monkeypatch):
         with pytest.raises(sqlite3.OperationalError):
             thread._execute_with_retry("SELECT 1", '', attempts=3)
         assert cursor.calls == 3, 'the retry must be bounded'
+    finally:
+        thread.conn.close()
+
+
+def test_a_retry_is_abandoned_once_shutdown_starts(tmp_path, monkeypatch):
+    """
+    busy_timeout is a C-level wait that cannot be interrupted, so a retry
+    loop that ignores shutdown keeps the daemon unresponsive past systemd's
+    TimeoutStopSec and gets SIGKILLed for it.
+    """
+    import state
+    thread = make_thread(tmp_path / 'stopping.dat')
+    cursor = FlakyCursor(
+        thread.cur, sqlite3.OperationalError('database is locked'),
+        failures=99)
+    thread.cur = cursor
+    monkeypatch.setattr(time, 'sleep', lambda _: None)
+    monkeypatch.setattr(state, 'shutdown', 1)
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            thread._execute_with_retry("SELECT 1", '', attempts=5)
+        assert cursor.calls == 1, (
+            'a shutdown in progress must abandon the retry immediately')
     finally:
         thread.conn.close()
 
@@ -346,14 +372,34 @@ def test_a_fetch_error_kills_the_daemon_loudly_instead_of_wedging_it(tmp_path):
     home.mkdir()
     db = home / 'messages.dat'
 
-    # Bootstrap a real schema by letting the daemon create one, then poison it.
-    boot = subprocess.run(
-        [sys.executable, 'bitmessagemain.py', '-t'],
+    # Bootstrap a real schema by letting the daemon create one.
+    #
+    # Deliberately -f, not -t: `-t` runs tests.common.cleanup() at the end,
+    # which deletes messages.dat. (The first version of this test used -t
+    # and passed only because a bug made that cleanup a no-op; when Phase
+    # 6's adversarial review fixed the bug, this test failed -- correctly.)
+    (home / 'keys.dat').write_text(
+        '[bitmessagesettings]\nsettingsversion = 11\ndontconnect = true\n'
+        'apienabled = false\n')
+    boot = subprocess.Popen(
+        [sys.executable, 'bitmessagemain.py', '-f'],
         cwd=SRC, env=dict(os.environ, BITMESSAGE_HOME=str(home) + os.sep),
-        capture_output=True, timeout=900, check=False)
-    assert db.exists(), (
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        for _ in range(120):
+            if db.exists() and db.stat().st_size > 0:
+                break
+            time.sleep(0.5)
+    finally:
+        boot.terminate()
+        try:
+            boot.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            boot.kill()
+            boot.wait(timeout=30)
+    assert db.exists() and db.stat().st_size > 0, (
         'no messages.dat was created, so this test would prove nothing:\n%s'
-        % boot.stderr.decode(errors='replace')[-2000:])
+        % boot.stderr.read().decode(errors='replace')[-2000:])
 
     conn = sqlite3.connect(str(db))
     conn.execute(

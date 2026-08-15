@@ -51,12 +51,27 @@ def writeAtomically(fileName, mode=0o600, encoding='utf-8'):
         handle = None
         os.replace(tmpName, fileName)
         tmpName = None
-        # Durability of the rename, not just of the bytes.
-        dirFd = os.open(directory, os.O_RDONLY)
+        # Durability of the rename, not just of the bytes. Best-effort, and
+        # it must stay that way: at this point the write has ALREADY
+        # succeeded and been renamed into place, so raising here reports a
+        # completed write as a failure. os.open() on a directory fails
+        # outright on Windows, and on a profile directory that is writable
+        # but not readable (mode 0300) it raises PermissionError -- where
+        # the pre-6.8 plain open() succeeded. That escaped through
+        # saveKnownNodes() into doCleanShutdown(), killed the shutdown
+        # thread before it could os._exit(), and left a daemon that ignored
+        # four SIGTERMs and needed SIGKILL: this project's signature
+        # failure, reintroduced by a durability improvement.
         try:
-            os.fsync(dirFd)
-        finally:
-            os.close(dirFd)
+            dirFd = os.open(directory, os.O_RDONLY)
+            try:
+                os.fsync(dirFd)
+            finally:
+                os.close(dirFd)
+        except OSError as err:
+            logger.debug(
+                'Could not fsync the directory %s after writing %s: %s',
+                directory, fileName, err)
     finally:
         if handle is not None:
             handle.close()
@@ -91,6 +106,23 @@ def lookupExeFolder():
     else:
         return ''
     return exeFolder + os.path.sep
+
+
+def defaultAppdataFolder():
+    """
+    The profile folder a normal install uses, ignoring ``BITMESSAGE_HOME``.
+
+    :func:`lookupAppdataFolder` returns ``$BITMESSAGE_HOME`` verbatim when it
+    is set, which makes "is this the user's real profile?" unanswerable --
+    every sandbox looks like the default. Callers that need to protect a
+    *real* profile from a destructive operation want this instead.
+    """
+    saved = os.environ.pop('BITMESSAGE_HOME', None)
+    try:
+        return lookupAppdataFolder()
+    finally:
+        if saved is not None:
+            os.environ['BITMESSAGE_HOME'] = saved
 
 
 def lookupAppdataFolder():

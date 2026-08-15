@@ -95,7 +95,7 @@ config-gated optional feature rather than porting it to `aiosmtpd`.
 
 ```bash
 uv sync --group dev --extra qt      # environment from uv.lock (+ --extra json / qt / tor)
-uv run pytest tests/                # regression suite (509 passed, 4 skipped)
+uv run pytest tests/                # regression suite (680 passed, 4 skipped)
 QT_QPA_PLATFORM=offscreen uv run pytest src/bitmessageqt/tests/   # GUI suite (105 passed)
 uv run pytest tests/ -m 'not slow'  # skip the tests that start a real daemon
 PYBITMESSAGE_TEST_TOR=1 uv run pytest tests/ -m tor   # needs tor + the tor extra
@@ -103,13 +103,15 @@ uv run python checkdeps.py          # dependency + C++ toolchain check
 uv build                            # sdist + wheel (compiles bitmsghash)
 
 BITMESSAGE_HOME=$(mktemp -d)/ uv run python src/bitmessagemain.py -t   # boot, self-test, clean exit
-#   ^ ALWAYS sandbox it: -t DELETES keys.dat and messages.dat from whatever
-#     BITMESSAGE_HOME points at. See the backlog and phase-6-plan.md item 6.3.
+#   ^ -t DELETES keys.dat and messages.dat from wherever it runs. Phase 6.3
+#     made it refuse the *default* profile and mint its own temp dir when
+#     BITMESSAGE_HOME is unset; an explicit one is still honoured (and still
+#     cleaned), which is what the container relies on.
 uv run python src/bitmessagemain.py -f   # foreground daemon (SIGTERM stops it)
 
 uv run flake8 src && uv run pycodestyle src   # blocking lint (now covers bitmessageqt + plugins)
 uv run bandit -r -q -s B101,B411,B413,B608 \
-  -x '*/bitmessagecurses/*,*/bitmessageqt/*,*/tests/*' src
+  -x '*/bitmessageqt/*,*/tests/*' src
 uv run pylint --exit-zero src                 # advisory
 
 podman build -t pybm . && podman run -d --name pybm pybm && podman stop pybm

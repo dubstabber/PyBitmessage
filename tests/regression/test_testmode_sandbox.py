@@ -34,6 +34,7 @@ it -- which matters, because the whole bug is about which directory gets
 resolved.
 """
 import os
+import shutil
 import subprocess
 import sys
 
@@ -124,11 +125,8 @@ def test_cleanup_refuses_to_delete_the_default_profile(fake_home):
     assert os.path.isfile(os.path.join(fake_home, 'messages.dat'))
 
 
-def test_cleanup_still_works_on_a_sandbox(tmp_path):
-    """
-    The guard must not make cleanup() a no-op everywhere -- the in-process
-    test suite relies on it to tidy its own throwaway directory.
-    """
+def test_cleanup_still_works_on_an_unrelated_directory(tmp_path):
+    """A directory that is neither the default profile nor the sandbox."""
     sandbox = str(tmp_path / 'sandbox') + os.sep
     os.makedirs(sandbox)
     seed(sandbox)
@@ -137,6 +135,64 @@ def test_cleanup_still_works_on_a_sandbox(tmp_path):
 
     assert not os.path.exists(os.path.join(sandbox, 'keys.dat'))
     assert not os.path.exists(os.path.join(sandbox, 'messages.dat'))
+
+
+def test_cleanup_still_works_on_the_testmode_sandbox(tmp_path, monkeypatch):
+    """
+    The arrangement `-t` actually produces, which the first version of this
+    file never tested -- and got wrong.
+
+    `_sandbox_testmode()` exports BITMESSAGE_HOME, and
+    `paths.lookupAppdataFolder()` returns that variable verbatim, so the
+    sandbox looked *identical* to the default profile and the guard refused
+    it. cleanup() was therefore a no-op in every real -t run: measured 3x
+    "Refusing to clean up" per run, leaving keys.dat (with a generated
+    privsigningkey and the API password) and messages.dat in /tmp forever,
+    and silently breaking tests.core's `cleanup(files=('knownnodes.dat',))`
+    setup so test_knownnodes_default asserted against a stale file.
+
+    The old test passed only because its sandbox was a tmp_path distinct
+    from the process's BITMESSAGE_HOME -- an arrangement -t never produces.
+    """
+    sandbox = str(tmp_path / 'minted') + os.sep
+    os.makedirs(sandbox)
+    seed(sandbox)
+    monkeypatch.setenv('BITMESSAGE_HOME', sandbox)
+
+    assert paths.lookupAppdataFolder() == sandbox, (
+        'precondition: with BITMESSAGE_HOME set, the sandbox looks exactly '
+        'like the default profile to lookupAppdataFolder -- which is why '
+        'the first version of the guard refused it')
+    assert paths.defaultAppdataFolder() != sandbox, (
+        'defaultAppdataFolder must ignore BITMESSAGE_HOME')
+
+    common.cleanup(home=sandbox)
+
+    assert not os.path.exists(os.path.join(sandbox, 'keys.dat'))
+    assert not os.path.exists(os.path.join(sandbox, 'messages.dat'))
+
+
+def test_cleanup_is_unchanged_for_an_explicit_bitmessage_home(
+        tmp_path, monkeypatch):
+    """
+    The guard is scoped to the platform-default profile, so pointing
+    BITMESSAGE_HOME somewhere is exactly as destructive as it was before
+    Phase 6 -- deliberately.
+
+    The container depends on this: `Dockerfile:29` sets
+    `BITMESSAGE_HOME=${HOME}` and `Dockerfile:42` runs `pybitmessage -t` to
+    bake a config, removing everything except keys.dat afterwards, and
+    `packages/docker/launcher.sh:13` then edits that file. Refusing there
+    would have been a new behaviour, in a path this phase never tested.
+    """
+    profile = str(tmp_path / 'real') + os.sep
+    os.makedirs(profile)
+    seed(profile)
+    monkeypatch.setenv('BITMESSAGE_HOME', profile)
+
+    common.cleanup(home=profile)
+
+    assert not os.path.exists(os.path.join(profile, 'keys.dat'))
 
 
 def test_cleanup_defaults_to_state_appdata_and_is_still_guarded(
@@ -205,6 +261,10 @@ def test_redirect_fires_only_for_testmode_without_an_explicit_home(
         assert result and 'pybitmessage-testmode-' in result
         assert result.endswith(os.sep), 'paths.py expects a trailing separator'
         assert os.path.isdir(result)
+        # It mkdtemp()s and nothing ever removes it; without this the test
+        # itself leaks a directory per parametrisation, measured at +3 per
+        # pytest run. The daemon's own leak is recorded in the backlog.
+        shutil.rmtree(result, ignore_errors=True)
     else:
         assert result == preset
 

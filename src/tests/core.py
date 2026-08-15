@@ -317,6 +317,13 @@ class TestCore(unittest.TestCase):
         proto = BMProto()
         proto.bm_proto_reset()
         proto.payload = data[protocol.Header.size:]
+        # bm_proto_reset() leaves payloadLength at 0, and this helper is the
+        # only in-tree caller that does not go through state_bm_header --
+        # which is what sets it from the frame header. Since Phase 6.1 the
+        # decoder enforces its bounds against payloadLength, so leaving it
+        # at 0 made a perfectly well-formed version message raise
+        # BMProtoInsufficientDataError and read as a wire-parser bug.
+        proto.payloadLength = len(proto.payload)
         return proto.decode_payload_content(pattern)
 
     def test_version(self):

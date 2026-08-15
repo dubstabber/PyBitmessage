@@ -10,23 +10,48 @@ _files = (
 )
 
 
-def is_default_appdata(home):
+def same_directory(one, other):
     """
-    True if *home* is the profile directory a normal install would use.
+    Compare by ``realpath``, not as strings.
 
-    Compared by ``realpath`` rather than as strings: ``lookupAppdataFolder()``
-    returns a trailing separator and callers do not reliably keep it, so a
-    plain ``==`` would be defeated by the same directory spelled without its
-    slash -- and a safety check with a trivial bypass is worse than none,
-    because it reads as protection.
+    ``lookupAppdataFolder()`` returns a trailing separator and callers do not
+    reliably keep it, so a plain ``==`` would be defeated by the same
+    directory spelled without its slash -- and a safety check with a trivial
+    bypass is worse than none, because it reads as protection.
     """
-    import paths
+    if not one or not other:
+        return False
     try:
-        return (
-            os.path.realpath(home)
-            == os.path.realpath(paths.lookupAppdataFolder()))
+        return os.path.realpath(one) == os.path.realpath(other)
     except OSError:
         return False
+
+
+def is_default_appdata(home):
+    """
+    True if *home* is the profile folder a normal install uses.
+
+    Compared against :func:`paths.defaultAppdataFolder`, which ignores
+    ``BITMESSAGE_HOME`` -- **not** ``lookupAppdataFolder``, which returns
+    that variable verbatim. Keying on the variable makes every sandbox look
+    exactly like the default profile, and the first version of this guard
+    did precisely that: ``cleanup()`` became a no-op in every real ``-t``
+    run (measured 3x "Refusing to clean up" per run), left a ``keys.dat``
+    holding a generated ``privsigningkey`` and the API password in ``/tmp``
+    after each one, and silently broke ``tests.core``'s
+    ``cleanup(files=('knownnodes.dat',))`` setup so ``test_knownnodes_default``
+    began asserting against a stale file.
+
+    Scoping it to the platform default is also the smaller change: for every
+    other location -- the ``BITMESSAGE_HOME=$(mktemp -d)/`` form AGENTS.md
+    mandates, and the container, whose ``Dockerfile`` runs ``pybitmessage -t``
+    to bake a config and needs ``keys.dat`` to survive -- behaviour is exactly
+    what it was before Phase 6. The harm actually reported was a user running
+    the documented command against their live profile, and that is what this
+    stops.
+    """
+    import paths
+    return same_directory(home, paths.defaultAppdataFolder())
 
 
 def cleanup(home=None, files=_files):

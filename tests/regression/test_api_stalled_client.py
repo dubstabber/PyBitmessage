@@ -195,8 +195,12 @@ def test_unauthenticated_requests_do_not_serialise_on_the_serve_loop(
         # are immediate rejections; what matters is that neither is paid
         # for with serve-thread time.
         assert b'401' in status or b'429' in status, response[:120]
-    assert total < 10, (
-        'five rejected requests took %.1fs; they used to cost 4s each on '
+    # Measured at ~0.004 s at HEAD. 10 s was ~2800x loose: a restored
+    # time.sleep(2) still passed it in 6.10 s, because the throttle caps
+    # the number of sleeps at AUTH_FAILURE_ALLOWANCE. 2 s still leaves
+    # ~500x headroom and does catch that mutation.
+    assert total < 2, (
+        'five rejected requests took %.2fs; they used to cost 4s each on '
         'the serve thread, serialised' % total)
 
 

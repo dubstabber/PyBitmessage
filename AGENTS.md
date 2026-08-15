@@ -35,18 +35,20 @@ C extension). Common commands:
 
 ```bash
 uv sync --group dev --extra qt              # env from uv.lock (+ --extra json / tor)
-uv run pytest tests/                        # regression suite — expect 509 passed, 4 skipped
+uv run pytest tests/                        # regression suite — expect 680 passed, 4 skipped
 QT_QPA_PLATFORM=offscreen uv run pytest src/bitmessageqt/tests/   # GUI suite — 105 passed
 uv run pytest tests/ -m 'not slow'          # skip tests that start a real daemon
 PYBITMESSAGE_TEST_TOR=1 uv run pytest tests/ -m tor   # opt-in live-Tor tests (need tor + --extra tor)
 
 uv run flake8 src && uv run pycodestyle src # blocking lint
 uv run bandit -r -q -s B101,B411,B413,B608 \
-  -x '*/bitmessagecurses/*,*/bitmessageqt/*,*/tests/*' src   # blocking
+  -x '*/bitmessageqt/*,*/tests/*' src                        # blocking
 uv run pylint --exit-zero src               # advisory
 
 BITMESSAGE_HOME=$(mktemp -d)/ uv run python src/bitmessagemain.py -t   # boot + self-test
-#   ^ ALWAYS sandbox it: -t has no sandbox and its suite is destructive to a real profile
+#   ^ -t deletes keys.dat/messages.dat from wherever it runs. Since Phase 6.3
+#     it refuses to touch the *default* profile and mints its own temp dir when
+#     BITMESSAGE_HOME is unset, but naming a throwaway one is still the habit.
 uv run python src/bitmessagemain.py -f      # foreground daemon (SIGTERM stops it)
 uv run python checkdeps.py                  # dependency + C++ toolchain check
 uv build                                    # sdist + wheel (compiles bitmsghash)

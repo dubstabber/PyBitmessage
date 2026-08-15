@@ -653,7 +653,7 @@ class sqlThread(threading.Thread):
                 helper_sql.sqlReturnQueue.put((rows, rowcount))
                 # helper_sql.sqlSubmitQueue.task_done()
 
-    def _execute_with_retry(self, item, parameters, attempts=3):
+    def _execute_with_retry(self, item, parameters, attempts=2):
         """
         Run one statement and pull its rows, retrying a transient lock.
 
@@ -671,6 +671,16 @@ class sqlThread(threading.Thread):
         ``busy_timeout`` has already elapsed. Being killed by a lock someone
         else held for half a minute is a poor outcome for a node that has
         been up for months, and every other exit from this loop is fatal.
+
+        Two attempts, not three, and shutdown-aware. ``busy_timeout`` is a
+        C-level wait that cannot be interrupted, so the worst case is
+        ``attempts * 30 s`` plus the sleeps between -- and it is spent with
+        ``helper_sql.sql_lock`` held, so nothing else touching the database
+        makes progress either. At three attempts that was ~92 s, which
+        exceeds the ``TimeoutStopSec=90`` shipped in the same commit:
+        systemd would SIGKILL two seconds before the daemon could have
+        finished. Two attempts is ~61 s, and checking ``state.shutdown``
+        between them means a stop request does not wait out the rest.
         """
         for attempt in range(attempts):
             try:
@@ -681,6 +691,11 @@ class sqlThread(threading.Thread):
                 transient = str(err) in (
                     'database is locked', 'database table is locked')
                 if not transient or attempt == attempts - 1:
+                    raise
+                if state.shutdown:
+                    logger.warning(
+                        'sqlite reported "%s" and a shutdown is in'
+                        ' progress; not retrying', err)
                     raise
                 logger.warning(
                     'sqlite reported "%s" after busy_timeout; retrying'

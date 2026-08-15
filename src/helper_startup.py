@@ -104,7 +104,13 @@ def tighten_profile_permissions(appdata):
             continue
         path = os.path.join(appdata, name)
         try:
-            if not os.path.isfile(path):
+            # islink first: os.stat and os.chmod both FOLLOW symlinks, so a
+            # link named e.g. keys.dat.bak pointing outside the profile would
+            # have its target's mode changed. Anyone who can create that link
+            # already has the keys, so this is not a privilege boundary --
+            # but a routine that chmods by name while walking a directory
+            # should not be the thing that follows a link out of it.
+            if os.path.islink(path) or not os.path.isfile(path):
                 continue
             mode = stat.S_IMODE(os.stat(path).st_mode)
             if mode & 0o077:
