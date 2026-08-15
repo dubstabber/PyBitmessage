@@ -388,8 +388,17 @@ class BMProto(AdvancedDispatcher, ObjectTracker):
         errorText = err_values[3]
         if isinstance(errorText, (bytes, bytearray)):
             errorText = bytes(errorText).decode('utf-8', 'replace')
-        logger.error(
-            '%s:%i error: %i, %s', self.destination.host,
+        # NOT logger.error: this is the *peer* reporting its own state to
+        # us, not a failure on our side. "Server full, please try again
+        # later" and "Too many connections from your IP" are the two common
+        # ones and are entirely routine on a small network -- logging them
+        # at ERROR made a healthy node look broken in the console.
+        #
+        # Scale with the peer's own fatalStatus (0 warning, 1 error,
+        # 2 fatal/disconnecting) rather than flattening everything.
+        logger.log(
+            logging.WARNING if fatalStatus >= 2 else logging.INFO,
+            'peer %s:%i reports (status %i): %s', self.destination.host,
             self.destination.port, fatalStatus, errorText)
         return True
 

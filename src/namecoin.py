@@ -357,7 +357,9 @@ def ensureNamecoinOptions():
 
         nmc.close()
     except IOError:
-        logger.warning(
+        # INFO: Namecoin is an optional integration and most users have no
+        # namecoin.conf. "Missing optional thing is missing" is not a warning.
+        logger.info(
             "%s unreadable or missing, Namecoin support deactivated",
             nmcConfig)
     except Exception:

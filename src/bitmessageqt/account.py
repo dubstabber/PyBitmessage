@@ -147,9 +147,13 @@ class BMAccount(object):
 
         self.toAddress = toAddress
         self.fromAddress = fromAddress
+        # (bytes, bytearray): bytearray is not a subclass of bytes, and a
+        # value that came off the wire is a slice of the bytearray read
+        # buffer -- guarding on bytes alone renders the repr.
         self.subject = (
             subject.decode('utf-8', 'replace')
-            if isinstance(subject, bytes) else subject)
+            if isinstance(subject, (bytes, bytearray, memoryview))
+            else subject)
         self.message = message
         self.fromLabel = self.getLabel(fromAddress)
         self.toLabel = self.getLabel(toAddress)

@@ -12,8 +12,15 @@ str_chan = '[chan]'
 
 
 def _as_text(value):
-    """Accept either a str address or an already-encoded label"""
-    return value.decode('utf-8', 'replace') if isinstance(value, bytes) else value
+    """
+    Accept either a str address or an already-encoded label.
+
+    ``bytearray`` too: it is not a subclass of ``bytes``, and anything that
+    reaches here from the wire is a slice of the ``bytearray`` read buffer.
+    """
+    return (
+        value.decode('utf-8', 'replace')
+        if isinstance(value, (bytes, bytearray, memoryview)) else value)
 
 
 def identiconize(address):

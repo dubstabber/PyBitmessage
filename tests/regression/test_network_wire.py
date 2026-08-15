@@ -104,3 +104,67 @@ def test_bmproto_closes_on_oversized_frame():
     assert result is False
     assert conn.close_reason
     conn.set_state.assert_called_once_with("close")
+
+
+def test_a_peer_error_message_is_not_logged_as_our_error():
+    """
+    A peer's `error` command reports the PEER's state, not a failure here.
+
+    "Server full, please try again later" and "Too many connections from
+    your IP" are the two common ones and are entirely routine on a small
+    network -- a real node showed four of them in 90 seconds. Logging them
+    at ERROR made a healthy daemon look broken in the console, which is a
+    usability defect even though nothing is wrong.
+
+    The level now scales with the peer's own fatalStatus field (0 warning,
+    1 error, 2 fatal/disconnecting) instead of flattening everything to
+    ERROR.
+    """
+    import logging
+
+    from addresses import encodeVarint
+    from network.bmproto import BMProto
+    from network.node import Peer
+
+    records = []
+
+    class Capture(logging.Handler):
+        def emit(self, record):
+            records.append(record)
+
+    handler = Capture()
+    logger = logging.getLogger('default')
+    logger.addHandler(handler)
+    # The 'default' logger inherits root's WARNING, so INFO records are
+    # dropped before any handler sees them. That filtering is exactly why
+    # downgrading these lines removes them from the operator's console --
+    # but it means the test has to lower the level to observe them at all.
+    previous_level = logger.level
+    logger.setLevel(logging.DEBUG)
+    try:
+        for fatal, expected in ((0, logging.INFO), (1, logging.INFO),
+                                (2, logging.WARNING)):
+            records.clear()
+            text = b'Server full, please try again later.'
+            payload = (
+                encodeVarint(fatal) + encodeVarint(0) + encodeVarint(0)
+                + encodeVarint(len(text)) + text)
+            conn = BMProto.__new__(BMProto)
+            conn.payload = bytearray(payload)
+            conn.payloadOffset = 0
+            conn.payloadLength = len(payload)
+            conn.destination = Peer('1.2.3.4', 8444)
+
+            conn.bm_command_error()
+
+            assert records, 'the peer error was not logged at all'
+            assert records[-1].levelno == expected, (
+                'fatalStatus %d logged at %s, expected %s'
+                % (fatal, records[-1].levelname,
+                   logging.getLevelName(expected)))
+            assert records[-1].levelno < logging.ERROR, (
+                "a peer's own status must not be logged as our ERROR")
+            assert 'Server full' in records[-1].getMessage()
+    finally:
+        logger.setLevel(previous_level)
+        logger.removeHandler(handler)

@@ -396,7 +396,21 @@ class objectProcessor(threading.Thread):
                     signature, hexlify(pubSigningKey)):
                 logger.debug('ECDSA verify passed (within processpubkey)')
             else:
-                logger.warning('ECDSA verify failed (within processpubkey)')
+                # INFO, not WARNING: this is a *remote* object failing its
+                # own signature check, discarded correctly. It is routine --
+                # replaying one real node's stored inventory put 2 of its 6
+                # v3 pubkey objects in this branch -- and the operator can
+                # do nothing about someone else's malformed broadcast. The
+                # identical checks for msg and broadcast below already log
+                # at debug; this stays one notch higher only so that a
+                # *systemic* verification break, which would show up as a
+                # flood rather than a trickle, is still visible without
+                # turning on debug logging.
+                logger.info(
+                    'Discarding a v3 pubkey object from the network:'
+                    ' its ECDSA signature does not verify (stream %s,'
+                    ' signing key %s...)',
+                    streamNumber, hexlify(pubSigningKey)[:16].decode('ascii'))
                 return
 
             ripe = highlevelcrypto.to_ripe(pubSigningKey, pubEncryptionKey)

@@ -113,10 +113,13 @@ class NetworkStatusTestCase(unittest.TestCase):
         self.signaler.updateNumberOfBroadcastsProcessed.connect(
             self.widget.updateNumberOfBroadcastsProcessed)
 
-    def add_peer(self, host='127.0.0.1', port=8444):
+    def add_peer(self, host='127.0.0.1', port=8444, user_agent=None):
         """Register a fake connection and announce it, as the daemon does"""
         peer = state.Peer(host, port)
-        self.pool.outboundConnections[peer] = FakeConnection()
+        connection = FakeConnection()
+        if user_agent is not None:
+            connection.userAgent = user_agent
+        self.pool.outboundConnections[peer] = connection
         self.addCleanup(self.pool.outboundConnections.pop, peer, None)
         self.signaler.updateNetworkStatusTab.emit(True, True, peer)
         QtWidgets.QApplication.processEvents()
@@ -150,6 +153,29 @@ class TestPeersTable(NetworkStatusTestCase):
         self.assertFalse(
             user_agent.startswith("b'"),
             'the bytes user agent was rendered as its repr')
+
+    def test_user_agent_from_the_real_wire_type_is_decoded(self):
+        """
+        The wire hands over a **bytearray**, not bytes, and that is what
+        actually reaches this table.
+
+        ``AdvancedDispatcher.read_buf`` is a ``bytearray``; ``payload`` is a
+        slice of it, so every ``s``-token field ``decode_payload_content``
+        produces -- including ``userAgent`` -- is a ``bytearray`` too. And
+        ``isinstance(bytearray(), bytes)`` is **False**, so the decode guard
+        in ``networkstatus._text`` was skipped and Qt rendered
+        ``bytearray(b'/PyBitmessage:0.6.3.2/')`` into the peer table.
+
+        The sibling test above passes plain ``bytes`` -- a type this field
+        never actually has -- which is exactly why the bug shipped despite
+        having a test named for it. Reported from a real running node.
+        """
+        self.add_peer(user_agent=bytearray(b'/PyBitmessage:0.6.3.2/'))
+        user_agent = self.table.item(0, 2).text()
+        self.assertEqual(user_agent, '/PyBitmessage:0.6.3.2/')
+        self.assertNotIn(
+            'bytearray', user_agent,
+            'the bytearray user agent was rendered as its repr')
 
     def test_userrole_returns_the_native_peer_object(self):
         """QVariant is gone: data() hands back the Python object itself"""

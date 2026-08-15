@@ -32,8 +32,15 @@ TimestampRole = QtCore.Qt.ItemDataRole.UserRole + 1
 
 
 def _text(value):
-    """Message subjects and labels are str; tolerate a stray bytes"""
-    return value.decode('utf-8', 'replace') if isinstance(value, bytes) else value
+    """
+    Message subjects and labels are str; tolerate a stray bytes.
+
+    ``bytearray`` too -- it is not a subclass of ``bytes``, so guarding on
+    ``bytes`` alone renders the repr (see networkstatus._text).
+    """
+    return (
+        value.decode('utf-8', 'replace')
+        if isinstance(value, (bytes, bytearray, memoryview)) else value)
 
 
 class AccountMixin(object):

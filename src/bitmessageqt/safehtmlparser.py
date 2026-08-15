@@ -152,7 +152,7 @@ class SafeHTMLParser(HTMLParser):
         self.sanitised += "&" + name + ";"
 
     def feed(self, data):
-        if isinstance(data, bytes):
+        if isinstance(data, (bytes, bytearray, memoryview)):
             # Python 2 always decoded here. The daemon hands message bodies
             # over as str now, so only a stray bytes needs decoding, and
             # 'replace' covers what used to be the UnicodeDecodeError retry

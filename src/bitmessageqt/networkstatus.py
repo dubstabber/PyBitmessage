@@ -20,12 +20,21 @@ def _text(value):
     """
     Render a peer-supplied value for display.
 
-    ``bmproto`` keeps ``userAgent`` as the raw wire ``bytes``, so under
-    Python 3 ``"%s" % value`` would put ``b'/PyBitmessage:0.6.3.2/'`` --
-    the repr -- in the peers table.  The value comes off the network, so
-    decode defensively.
+    ``bmproto`` keeps ``userAgent`` as the raw wire bytes, so under Python 3
+    ``"%s" % value`` would put a repr in the peers table instead of the
+    string.
+
+    It must accept ``bytearray``, not just ``bytes``:
+    ``AdvancedDispatcher.read_buf`` is a ``bytearray`` and ``payload`` is a
+    slice of it, so every ``s``-token field ``decode_payload_content``
+    produces is a ``bytearray`` -- and ``isinstance(bytearray(), bytes)``
+    is **False**. Guarding on ``bytes`` alone let the repr
+    ``bytearray(b'/PyBitmessage:0.6.3.2/')`` through into the UI, which is
+    what a real node showed.
     """
-    return value.decode('utf-8', 'replace') if isinstance(value, bytes) else value
+    return (
+        value.decode('utf-8', 'replace')
+        if isinstance(value, (bytes, bytearray, memoryview)) else value)
 
 
 class NetworkStatus(QtWidgets.QWidget, RetranslateMixin):

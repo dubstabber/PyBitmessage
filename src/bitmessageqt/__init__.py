@@ -1454,7 +1454,7 @@ class MyForm(settingsmixin.SMainWindow):
         try:
             self.indicatorUpdate = get_plugin('indicator')(self)
         except (NameError, TypeError):
-            logger.warning("No indicator plugin found")
+            logger.info("No indicator plugin found")
             self.indicatorUpdate = _noop_update
 
     def _qt_sound_player(self, soundFilename):
@@ -1503,7 +1503,7 @@ class MyForm(settingsmixin.SMainWindow):
         if _plugin:
             self._notifier = _plugin
         else:
-            logger.warning("No notification.message plugin found")
+            logger.info("No notification.message plugin found")
 
         self._theme_player = get_plugin('notification.sound', 'theme')
 
@@ -4260,9 +4260,9 @@ class MyForm(settingsmixin.SMainWindow):
         if config.safeGetBoolean(
             'bitmessagesettings', 'dontconnect'
         ) or self.namecoin.test()[0] == 'failed':
-            logger.warning(
-                'There was a problem testing for a Namecoin daemon.'
-                ' Hiding the Fetch Namecoin ID button')
+            logger.info(
+                'No Namecoin daemon reachable;'
+                ' hiding the Fetch Namecoin ID button')
             self.ui.pushButtonFetchNamecoinID.hide()
         else:
             self.ui.pushButtonFetchNamecoinID.show()
