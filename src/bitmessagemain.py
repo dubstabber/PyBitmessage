@@ -27,6 +27,7 @@ depends.check_dependencies()
 
 import getopt
 import multiprocessing
+import queue
 # Used to capture a Ctrl-C keypress so that Bitmessage can shutdown gracefully.
 import signal
 import threading
@@ -36,6 +37,7 @@ import traceback
 import defaults
 # Network subsystem
 import network
+import queues
 import shutdown
 import state
 
@@ -102,6 +104,28 @@ def signal_handler(signum, frame):
                 print('  %s' % line.strip())
         print('Unfortunately you cannot use Ctrl+C when running the UI'
               ' because the UI captures the signal.')
+
+
+def drainExceptionQueue():
+    """
+    Log anything a thread pushed onto :data:`queues.excQueue`.
+
+    That queue had a producer (``network/networkthread.py``) and, outside
+    the two test harnesses, no consumer at all -- so the one structured
+    channel a dying thread had went nowhere. ``threading.excepthook`` now
+    covers thread deaths generally; this drains the queue as well, both
+    because it is the channel the network thread deliberately writes to and
+    because an undrained queue is an unbounded one.
+    """
+    while True:
+        try:
+            thread_name, exc = queues.excQueue.get(block=False)
+        except queue.Empty:
+            return
+        logger.critical(
+            'Thread %s raised %s: %s', thread_name,
+            type(exc).__name__, exc,
+            exc_info=(type(exc), exc, exc.__traceback__))
 
 
 class Main(object):
@@ -282,6 +306,7 @@ class Main(object):
         if daemon:
             while state.shutdown == 0:
                 time.sleep(1)
+                drainExceptionQueue()
                 if (
                         state.testmode
                         and time.time() - state.last_api_response >= 30

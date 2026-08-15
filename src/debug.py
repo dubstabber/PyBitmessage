@@ -39,6 +39,7 @@ import logging
 import logging.config
 import os
 import sys
+import threading
 
 import configparser
 
@@ -56,7 +57,33 @@ log_level = 'WARNING'
 
 def log_uncaught_exceptions(ex_cls, ex, tb):
     """The last resort logging function used for sys.excepthook"""
-    logging.critical('Unhandled exception', exc_info=(ex_cls, ex, tb))
+    # 'default', not the root logger. Only 'default' carries the
+    # RotatingFileHandler for debug.log; root's sole handler in the
+    # dictConfig below is the console, and daemonize() dup2s /dev/null over
+    # stderr -- so logging.critical() here used to reach nothing at all
+    # under -d, and never reached debug.log in any mode.
+    logging.getLogger('default').critical(
+        'Unhandled exception', exc_info=(ex_cls, ex, tb))
+
+
+def log_uncaught_thread_exceptions(args):
+    """
+    The equivalent of :func:`log_uncaught_exceptions` for threads.
+
+    ``sys.excepthook`` has not received thread exceptions since Python 3.8;
+    ``threading.excepthook`` does, and its stdlib default writes to
+    ``sys.stderr``. That made every worker-thread death invisible in
+    ``debug.log``, and completely invisible under ``-d``. A dead
+    ``singleWorker`` means no message ever sends again, so "the node went
+    quiet" was the only symptom an operator ever got.
+    """
+    # Called during interpreter shutdown with args.thread set to None, so
+    # do not assume it is a Thread. A hook that raises is worse than none.
+    thread = getattr(args, 'thread', None)
+    name = getattr(thread, 'name', None) or 'unknown thread'
+    logging.getLogger('default').critical(
+        'Unhandled exception in thread %s', name,
+        exc_info=(args.exc_type, args.exc_value, args.exc_traceback))
 
 
 def configureLogging():
@@ -66,6 +93,7 @@ def configureLogging():
     or dictionary with hardcoded settings.
     """
     sys.excepthook = log_uncaught_exceptions
+    threading.excepthook = log_uncaught_thread_exceptions
     fail_msg = ''
     try:
         logging_config = os.path.join(state.appdata, 'logging.dat')
