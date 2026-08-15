@@ -10,11 +10,45 @@ _files = (
 )
 
 
+def is_default_appdata(home):
+    """
+    True if *home* is the profile directory a normal install would use.
+
+    Compared by ``realpath`` rather than as strings: ``lookupAppdataFolder()``
+    returns a trailing separator and callers do not reliably keep it, so a
+    plain ``==`` would be defeated by the same directory spelled without its
+    slash -- and a safety check with a trivial bypass is worse than none,
+    because it reads as protection.
+    """
+    import paths
+    try:
+        return (
+            os.path.realpath(home)
+            == os.path.realpath(paths.lookupAppdataFolder()))
+    except OSError:
+        return False
+
+
 def cleanup(home=None, files=_files):
-    """Cleanup application files"""
+    """
+    Cleanup application files.
+
+    Refuses to touch the default profile directory. This deletes private
+    keys that exist nowhere else -- ``bmconfigparser.save()`` removes its own
+    ``.bak`` on success, so after a clean shutdown there is no sibling copy
+    to recover from. ``bitmessagemain.py`` now also gives ``-t`` its own
+    throwaway ``BITMESSAGE_HOME``; this is the second, independent guard,
+    because either one alone is a single edit away from regressing.
+    """
     if not home:
         import state
         home = state.appdata
+    if is_default_appdata(home):
+        print(
+            'Refusing to clean up %s: that is the default profile directory,'
+            ' and these files include private keys that exist nowhere else.'
+            % home)
+        return
     for pfile in files:
         try:
             os.remove(os.path.join(home, pfile))

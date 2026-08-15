@@ -14,7 +14,43 @@ The PyBitmessage startup script
 # pylint: disable=superfluous-parens
 import os
 import sys
+import tempfile
 
+
+def _sandbox_testmode():
+    """
+    Give ``-t`` its own throwaway profile when the caller named none.
+
+    ``-t`` runs a destructive suite: ``tests.common.cleanup()`` removes
+    ``keys.dat``, ``messages.dat``, ``debug.log``, ``knownnodes.dat``,
+    ``.api_started`` and ``unittest.lock`` from ``state.appdata``, and it is
+    called unconditionally at the end of every run. Because ``-t`` merely
+    honoured ``BITMESSAGE_HOME``, the documented smoke-test command deleted
+    the private keys of whatever profile happened to be live -- and
+    Bitmessage private keys exist nowhere else.
+
+    This has to happen here, before ``pathmagic``/``state``/``debug`` are
+    imported, because ``debug`` calls ``helper_startup.loadConfig()`` at
+    import time and that resolves (and creates) ``state.appdata``. Repointing
+    it later, after the config has been read, is the mistake that caused the
+    portable-mode data loss recorded in docs/modernization/PLAN.md -- so the
+    redirect goes at the top or not at all.
+
+    An explicit ``BITMESSAGE_HOME`` is always honoured: pointing ``-t`` at a
+    directory is how the sandboxed form in AGENTS.md works.
+    """
+    if not {'-t', '--test'}.intersection(sys.argv[1:]):
+        return
+    if os.environ.get('BITMESSAGE_HOME'):
+        return
+    sandbox = tempfile.mkdtemp(prefix='pybitmessage-testmode-') + os.sep
+    os.environ['BITMESSAGE_HOME'] = sandbox
+    # print, not logger: logging is not configured this early, and an
+    # operator needs to be told where the run's artifacts went.
+    print('Test mode: using a throwaway BITMESSAGE_HOME at %s' % sandbox)
+
+
+_sandbox_testmode()
 
 try:
     import pathmagic

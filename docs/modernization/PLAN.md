@@ -321,7 +321,7 @@ real time — Tor bootstrap alone is 30–60 s per node.
 
 | Item | Why deferred |
 |---|---|
-| **`-t` has no sandbox and DELETES from the user's real profile** | Promoted to **Phase 6 item 6.3** — this entry understated it by a category. `bitmessagemain.py -t` uses whatever `BITMESSAGE_HOME` points at, and `bitmessagemain.py:303` calls `test_core.cleanup()` unconditionally, which `os.remove`s `keys.dat`, `messages.dat`, `debug.log`, `knownnodes.dat`, `.api_started` and `unittest.lock` from `state.appdata`. Verified: a profile seeded with a real `privsigningkey` came back with `keys.dat` and `messages.dat` **gone**. `3a8abef` fixed the peer cache only, and `bmconfigparser.save()` deletes its own `.bak` on success, so there is no sibling copy to recover from — Bitmessage private keys exist nowhere else. It also writes `apienabled = true` with weak credentials into the live config *before* the suite runs. **Until 6.3 lands, always run it as `BITMESSAGE_HOME=$(mktemp -d)/ uv run python src/bitmessagemain.py -t`.** |
+| ~~**`-t` has no sandbox and DELETES from the user's real profile**~~ | ✅ **Fixed in Phase 6.3.** This entry understated it by a category: `test_core.cleanup()` ran unconditionally and `os.remove`d `keys.dat`, `messages.dat`, `debug.log`, `knownnodes.dat`, `.api_started` and `unittest.lock` from `state.appdata`. Verified by seeding a profile with a real `privsigningkey` and running the documented command: `keys.dat` and `messages.dat` came back **gone**. `3a8abef` had fixed the peer cache only, and `bmconfigparser.save()` deletes its own `.bak` on success, so there was no sibling copy — Bitmessage private keys exist nowhere else. `-t` now takes its own `tempfile.mkdtemp()` when `BITMESSAGE_HOME` is unset (an explicit one is still honoured), and `cleanup()` independently refuses to delete from the default appdata folder. |
 | **No automated test for either portable-mode branch** (`settings.py:628-680`) | This code has now broken **twice**, both times silently, and it moves the user's data: first a py2 `open(..., 'wb')` into `configparser.write()` (a hard `TypeError`, dead until the PyQt6 port made `settings.py` importable), then the fix for it deleted the config it had just written by repointing `state.appdata` before the `os.remove` calls. Both are fixed and the second is verified end-to-end by a standalone harness (`scratchpad/portable-mode-harness.py`) with a broken-version control — but three attempts to land that harness as a suite test failed for reasons unrelated to the bug (no `QApplication`, then the shared `qapp` fixture not being a `BitmessageQtApplication`), and a test that is red for the wrong reason is worse than a documented gap. It needs a fixture that supplies a real `BitmessageQtApplication` and redirects both `paths.lookupExeFolder()` and `state.appdata`. |
 | Three `tests.core.TestCore` failures under `-t` | `test_version` (the daemon binds a random port; the test expects 8444), `test_knownnodes_pickle`, `test_insert_method_msgid`. **Confirmed pre-existing**, not inferred: run against a `git worktree` at pre-port `d21abde` they fail with byte-identical assertions (`b'/PyBitmessage:0.6.3.2/' != '/PyBitmessage:0.6.3.2/'`, `1 != 2`). They were unreachable before, because `-t` stalled on a live-network test long before it got to them; Phase 5 unblocked the runner, so they are newly *visible*, not newly broken. `test_version` is a plain Python-3 bytes/str leftover in the in-daemon harness. |
 | `sys.excepthook` is installed by the test runner but not by the app | `src/tests/core.py` sets `keep_exc` for the duration of `-t`, which suppresses the PyQt6 slot-exception `qFatal`/SIGABRT. The shipped app gets a hook from `debug.py:68` — but only because `bitmessageqt/__init__.py` imports it, which is incidental rather than deliberate. A slot bug can therefore pass `-t` under one safety net and behave differently under another. Worth making the app's hook explicit in `bitmessageqt.init()`. |
@@ -408,10 +408,13 @@ real time — Tor bootstrap alone is 30–60 s per node.
 - **`write_buf_empty()` is called in `tls.py` and defined nowhere** — in upstream
   too. The call sits inside a `try/except AttributeError`, so the guard it was
   meant to implement has never run in either Python. Pre-existing; left alone.
-- **`-t` writes to your real profile.** It honours `BITMESSAGE_HOME` and has no
-  sandbox of its own, so the documented smoke-test command runs a destructive test
-  suite against whatever profile is live. Always set `BITMESSAGE_HOME` to a
-  throwaway directory before running it. See the backlog.
+- **`-t` used to DELETE your real profile's `keys.dat` and `messages.dat`**, not
+  merely write to it. Fixed in Phase 6.3: it now allocates its own
+  `tempfile.mkdtemp()` when `BITMESSAGE_HOME` is unset and prints where, and
+  `tests.common.cleanup()` refuses to delete from the default appdata folder
+  regardless of caller. An explicit `BITMESSAGE_HOME` is still honoured exactly
+  as before, so setting one to a throwaway directory remains the right habit —
+  it is just no longer the only thing standing between `-t` and your keys.
 - **`-t` is no longer Qt-free.** `src/tests/core.py:420` imports
   `bitmessageqt.tests` inside a `try/except ImportError`. That line is untouched
   by the GUI port, but it was *dead* while PyQt4 was uninstallable; adding the
