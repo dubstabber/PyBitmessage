@@ -9,7 +9,9 @@
 > as background), and `phase-N-report.md` files are *history* — what each phase
 > actually did and what its review found. This file is the *future*.
 >
-> Last updated: 2026-08-13, after Phase 5 (the PyQt4 → PyQt6 GUI port).
+> Last updated: 2026-08-15. Phase 5 (the PyQt4 → PyQt6 GUI port) is complete;
+> **Phase 6 is scoped and in progress — see [phase-6-plan.md](phase-6-plan.md)**,
+> which is the current work list.
 
 ## Goals, in priority order
 
@@ -47,7 +49,7 @@ builds and runs: `MyForm` constructs with all six tabs, the promoted widgets
 `UISignalQueue` command round-trips to its slot. It was three ports in one —
 PyQt4→PyQt6, Python 2→3, and Python-2 implicit-relative imports → explicit
 relative. `grep -rn 'PyQt4\|PyQt5' src/` is clean outside test prose. Suites:
-**504 daemon + 85 GUI**, with `flake8`/`pycodestyle`/`bandit` now gating
+**509 daemon + 105 GUI**, with `flake8`/`pycodestyle`/`bandit` now gating
 `bitmessageqt` and `plugins` too. Full detail in
 [phase-5-report.md](phase-5-report.md); the idiom/API contract everything was
 built to is [gui-port-contracts.md](gui-port-contracts.md).
@@ -73,7 +75,10 @@ break and `b'...'` reprs going onto the wire).
 (ECIES, ECDSA, RIPEMD160, WIF) on OpenSSL 3.x; proof-of-work targets matching
 py2 integer math exactly; the wire path, including a TLS 1.2 AECDH handshake;
 packaging (sdist + wheel with the compiled extension), `uv sync` from the
-lockfile, CI, and the container image; the API surface under both apivariants;
+lockfile, CI, and the container image; the API surface under the `legacy` and
+`xml` apivariants (**not** `json` — that claim was false: Phase 4.8's
+`allow_none=True` broke the jsonrpclib constructor, so the `json` variant's
+server thread dies before binding. Phase 6 item 6.5 fixes it);
 SOCKS5 against a real Tor with remote DNS; the `stem` plugin publishing and
 persisting a v3 hidden service; end-to-end message + ack delivery between
 nodes.
@@ -90,14 +95,16 @@ config-gated optional feature rather than porting it to `aiosmtpd`.
 
 ```bash
 uv sync --group dev --extra qt      # environment from uv.lock (+ --extra json / qt / tor)
-uv run pytest tests/                # regression suite (504 passed, 4 skipped)
-QT_QPA_PLATFORM=offscreen uv run pytest src/bitmessageqt/tests/   # GUI suite (79 passed)
+uv run pytest tests/                # regression suite (509 passed, 4 skipped)
+QT_QPA_PLATFORM=offscreen uv run pytest src/bitmessageqt/tests/   # GUI suite (105 passed)
 uv run pytest tests/ -m 'not slow'  # skip the tests that start a real daemon
 PYBITMESSAGE_TEST_TOR=1 uv run pytest tests/ -m tor   # needs tor + the tor extra
 uv run python checkdeps.py          # dependency + C++ toolchain check
 uv build                            # sdist + wheel (compiles bitmsghash)
 
-uv run python src/bitmessagemain.py -t   # boot, self-test, clean exit
+BITMESSAGE_HOME=$(mktemp -d)/ uv run python src/bitmessagemain.py -t   # boot, self-test, clean exit
+#   ^ ALWAYS sandbox it: -t DELETES keys.dat and messages.dat from whatever
+#     BITMESSAGE_HOME points at. See the backlog and phase-6-plan.md item 6.3.
 uv run python src/bitmessagemain.py -f   # foreground daemon (SIGTERM stops it)
 
 uv run flake8 src && uv run pycodestyle src   # blocking lint (now covers bitmessageqt + plugins)
@@ -314,7 +321,7 @@ real time — Tor bootstrap alone is 30–60 s per node.
 
 | Item | Why deferred |
 |---|---|
-| **`-t` has no sandbox and writes to the user's real profile** | `bitmessagemain.py -t` uses whatever `BITMESSAGE_HOME` points at, so the documented smoke-test command runs the self-test suite against a real profile: it writes `keys.dat`, `messages.dat` and `debug.log` there, and its knownnodes tests were destroying the peer cache until `3a8abef` added a snapshot/restore. A real user hit this — an emptied `knownnodes.dat` left their node with nothing to dial and no explanation. The narrow damage is fixed; the design question is not. `-t` should probably force its own throwaway `BITMESSAGE_HOME`, which is a deliberate decision about the self-test's contract rather than a patch. **Until then, always run it as `BITMESSAGE_HOME=$(mktemp -d)/ uv run python src/bitmessagemain.py -t`.** |
+| **`-t` has no sandbox and DELETES from the user's real profile** | Promoted to **Phase 6 item 6.3** — this entry understated it by a category. `bitmessagemain.py -t` uses whatever `BITMESSAGE_HOME` points at, and `bitmessagemain.py:303` calls `test_core.cleanup()` unconditionally, which `os.remove`s `keys.dat`, `messages.dat`, `debug.log`, `knownnodes.dat`, `.api_started` and `unittest.lock` from `state.appdata`. Verified: a profile seeded with a real `privsigningkey` came back with `keys.dat` and `messages.dat` **gone**. `3a8abef` fixed the peer cache only, and `bmconfigparser.save()` deletes its own `.bak` on success, so there is no sibling copy to recover from — Bitmessage private keys exist nowhere else. It also writes `apienabled = true` with weak credentials into the live config *before* the suite runs. **Until 6.3 lands, always run it as `BITMESSAGE_HOME=$(mktemp -d)/ uv run python src/bitmessagemain.py -t`.** |
 | **No automated test for either portable-mode branch** (`settings.py:628-680`) | This code has now broken **twice**, both times silently, and it moves the user's data: first a py2 `open(..., 'wb')` into `configparser.write()` (a hard `TypeError`, dead until the PyQt6 port made `settings.py` importable), then the fix for it deleted the config it had just written by repointing `state.appdata` before the `os.remove` calls. Both are fixed and the second is verified end-to-end by a standalone harness (`scratchpad/portable-mode-harness.py`) with a broken-version control — but three attempts to land that harness as a suite test failed for reasons unrelated to the bug (no `QApplication`, then the shared `qapp` fixture not being a `BitmessageQtApplication`), and a test that is red for the wrong reason is worse than a documented gap. It needs a fixture that supplies a real `BitmessageQtApplication` and redirects both `paths.lookupExeFolder()` and `state.appdata`. |
 | Three `tests.core.TestCore` failures under `-t` | `test_version` (the daemon binds a random port; the test expects 8444), `test_knownnodes_pickle`, `test_insert_method_msgid`. **Confirmed pre-existing**, not inferred: run against a `git worktree` at pre-port `d21abde` they fail with byte-identical assertions (`b'/PyBitmessage:0.6.3.2/' != '/PyBitmessage:0.6.3.2/'`, `1 != 2`). They were unreachable before, because `-t` stalled on a live-network test long before it got to them; Phase 5 unblocked the runner, so they are newly *visible*, not newly broken. `test_version` is a plain Python-3 bytes/str leftover in the in-daemon harness. |
 | `sys.excepthook` is installed by the test runner but not by the app | `src/tests/core.py` sets `keep_exc` for the duration of `-t`, which suppresses the PyQt6 slot-exception `qFatal`/SIGABRT. The shipped app gets a hook from `debug.py:68` — but only because `bitmessageqt/__init__.py` imports it, which is incidental rather than deliberate. A slot bug can therefore pass `-t` under one safety net and behave differently under another. Worth making the app's hook explicit in `bitmessageqt.init()`. |

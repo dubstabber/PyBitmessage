@@ -35,8 +35,8 @@ C extension). Common commands:
 
 ```bash
 uv sync --group dev --extra qt              # env from uv.lock (+ --extra json / tor)
-uv run pytest tests/                        # regression suite — expect 504 passed, 4 skipped
-QT_QPA_PLATFORM=offscreen uv run pytest src/bitmessageqt/tests/   # GUI suite — 85 passed
+uv run pytest tests/                        # regression suite — expect 509 passed, 4 skipped
+QT_QPA_PLATFORM=offscreen uv run pytest src/bitmessageqt/tests/   # GUI suite — 105 passed
 uv run pytest tests/ -m 'not slow'          # skip tests that start a real daemon
 PYBITMESSAGE_TEST_TOR=1 uv run pytest tests/ -m tor   # opt-in live-Tor tests (need tor + --extra tor)
 
