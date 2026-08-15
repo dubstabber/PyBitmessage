@@ -4,14 +4,13 @@ BMConfigParser class definition and default configuration settings
 
 import configparser
 import os
-import shutil
-from datetime import datetime
 from threading import Event
 
 try:
+    import paths
     import state
 except ImportError:
-    from pybitmessage import state
+    from pybitmessage import paths, state
 
 # configparser.SafeConfigParser was removed in Python 3.12;
 # configparser.ConfigParser has been an alias for it since Python 3.2.
@@ -151,26 +150,24 @@ class BMConfigParser(SafeConfigParser):
         return sections
 
     def save(self):
-        """Save the runtime config onto the filesystem"""
-        fileName = os.path.join(state.appdata, 'keys.dat')
-        fileNameBak = '.'.join([
-            fileName, datetime.now().strftime("%Y%j%H%M%S%f"), 'bak'])
-        # create a backup copy to prevent the accidental loss due to
-        # the disk write failure
-        try:
-            shutil.copyfile(fileName, fileNameBak)
-            # The backup succeeded.
-            fileNameExisted = True
-        except (IOError, Exception):
-            # The backup failed. This can happen if the file
-            # didn't exist before.
-            fileNameExisted = False
+        """
+        Save the runtime config onto the filesystem.
 
-        with open(fileName, 'w', encoding='utf-8') as configfile:
+        Written through a temporary file at 0600 and renamed into place, so
+        an interrupted write cannot leave a truncated config and no copy of
+        it can be read by another user.
+
+        This replaces a copy-to-.bak / truncate-in-place / delete-the-.bak
+        dance whose backup was created by ``shutil.copyfile``. That does not
+        preserve mode, so the copy landed at ``0666 & ~umask`` -- measured at
+        0644, containing ``privsigningkey`` and the API password -- and
+        nothing in the tree ever read a ``.bak`` back, so it bought no
+        recovery to offset the exposure. :func:`paths.writeAtomically` gives
+        the durability the backup was reaching for, without the leak.
+        """
+        fileName = os.path.join(state.appdata, 'keys.dat')
+        with paths.writeAtomically(fileName) as configfile:
             self.write(configfile)
-        # delete the backup
-        if fileNameExisted:
-            os.remove(fileNameBak)
 
     def validate(self, section, option, value):
         """Input validator interface (using factory pattern)"""

@@ -1,14 +1,75 @@
 """
 Path related functions
 """
+import contextlib
 import logging
 import os
 import re
 import sys
+import tempfile
 from datetime import datetime
 from shutil import move
 
 logger = logging.getLogger('default')
+
+
+@contextlib.contextmanager
+def writeAtomically(fileName, mode=0o600, encoding='utf-8'):
+    """
+    Write *fileName* through a temporary file and rename it into place.
+
+    Yields an open text handle. On a clean exit the content is flushed,
+    ``fsync``ed, renamed over the target with :func:`os.replace`, and the
+    containing directory is ``fsync``ed so the rename itself survives a
+    power loss. On any exception the temporary file is removed and the
+    original is left exactly as it was.
+
+    Created at *mode* explicitly rather than relying on the process umask.
+    ``keys.dat`` holds WIF private keys and the API password in plaintext,
+    and its previous writer used ``shutil.copyfile`` for the backup -- which
+    does **not** preserve mode, so the copy landed at ``0666 & ~umask``.
+    That was measured at 0644, containing ``privsigningkey``.
+
+    The old pattern was truncate-in-place then delete the backup, with no
+    ``fsync`` anywhere, so there was a window in which a crash left a
+    truncated config and nothing to recover from. Nothing in the tree ever
+    read a ``.bak`` back, so recovery was manual in any case.
+    """
+    directory = os.path.dirname(fileName) or '.'
+    handle = fd = tmpName = None
+    try:
+        fd, tmpName = tempfile.mkstemp(
+            dir=directory, prefix=os.path.basename(fileName) + '.',
+            suffix='.tmp')
+        os.chmod(tmpName, mode)
+        handle = os.fdopen(fd, 'w', encoding=encoding)
+        fd = None  # fdopen took ownership
+        yield handle
+        handle.flush()
+        os.fsync(handle.fileno())
+        handle.close()
+        handle = None
+        os.replace(tmpName, fileName)
+        tmpName = None
+        # Durability of the rename, not just of the bytes.
+        dirFd = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(dirFd)
+        finally:
+            os.close(dirFd)
+    finally:
+        if handle is not None:
+            handle.close()
+        elif fd is not None:
+            os.close(fd)
+        if tmpName is not None:
+            # Only reached on failure; a profile that accumulates
+            # keys.dat.*.tmp forever would be a bug of its own.
+            try:
+                os.unlink(tmpName)
+            except OSError:
+                logger.warning('Could not remove temporary file %s', tmpName)
+
 
 # When using py2exe or py2app, the variable frozen is added to the sys
 # namespace.  This can be used to setup a different code path for

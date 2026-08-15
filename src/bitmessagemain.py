@@ -50,6 +50,26 @@ def _sandbox_testmode():
     print('Test mode: using a throwaway BITMESSAGE_HOME at %s' % sandbox)
 
 
+def _set_owner_only_umask():
+    """
+    Create everything under the profile owner-only, in every mode.
+
+    ``os.umask(0o077)`` lived in exactly two places: inside ``daemonize()``,
+    so ``-d`` only, and inside ``helper_startup``'s ``needToCreateKeysFile``
+    branch, so first run only. A normal ``-f`` start on an existing profile
+    ran at whatever umask it inherited -- measured 0022 from
+    ``/proc/<pid>/status``. Even ``-d`` missed the startup save, because
+    ``debug`` calls ``helper_startup.loadConfig()`` at import time, long
+    before ``Main.start()`` reaches ``daemonize()``.
+
+    Which is why this runs here, before any import that can touch the
+    profile, rather than in ``Main.start()``.
+    """
+    if not sys.platform.startswith('win'):
+        os.umask(0o077)
+
+
+_set_owner_only_umask()
 _sandbox_testmode()
 
 try:

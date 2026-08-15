@@ -14,6 +14,7 @@ try:
 except ImportError:
     from collections import Iterable
 
+import paths
 import state
 from bmconfigparser import config
 from network.node import Peer
@@ -118,11 +119,21 @@ def json_deserialize_knownnodes(source):
 
 
 def saveKnownNodes(dirName=None):
-    """Save knownnodes to filesystem"""
+    """
+    Save knownnodes to filesystem.
+
+    Atomic and fsynced, like keys.dat: this was a truncate-in-place stream
+    of JSON, so an interruption mid-write left a half-written file. That is
+    recoverable -- readKnownNodes catches ValueError and falls back to the
+    DNS bootstrappers -- but it costs every peer rating the node had
+    accumulated, and there is no reason to accept that when os.replace is
+    free.
+    """
     if dirName is None:
         dirName = state.appdata
     with knownNodesLock:
-        with open(os.path.join(dirName, 'knownnodes.dat'), 'w') as output:
+        with paths.writeAtomically(
+                os.path.join(dirName, 'knownnodes.dat')) as output:
             json_serialize_knownnodes(output)
 
 

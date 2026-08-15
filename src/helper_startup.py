@@ -8,6 +8,7 @@ import logging
 import os
 import platform
 import socket
+import stat
 import sys
 import time
 from struct import pack
@@ -39,6 +40,81 @@ LATEST_SETTINGS_VERSION = 10
 # The user may de-select Portable Mode in the settings if they want
 # the config files to stay in the application data folder.
 StoreConfigFilesInSameDirectoryAsProgramByDefault = False
+
+
+#: Everything under the profile that must never be readable by anyone else.
+#: ``messages.dat`` is the plaintext message store, ``keys.dat`` holds WIF
+#: private keys and the API password, ``debug.log`` can contain addresses and
+#: peer activity, and the Qt config carries window state and paths.
+SENSITIVE_FILES = (
+    'keys.dat', 'messages.dat', 'debug.log', 'knownnodes.dat',
+    'pybitmessageqt.conf',
+)
+#: Stale siblings left by older versions, matched by prefix.
+SENSITIVE_PREFIXES = ('keys.dat.', 'messages.dat.', 'knownnodes.dat.')
+
+
+def ensure_appdata_directory(appdata):
+    """
+    Create the profile directory, owner-only.
+
+    ``os.makedirs`` used to run *before* the ``os.umask(0o077)`` a few lines
+    below it, so the directory was created at the inherited umask -- 0755 on
+    a normal shell. That is the last line of defence for a plaintext
+    ``keys.dat`` when ``$HOME`` itself is 0755, which it is on Debian and
+    Ubuntu (this Fedora host uses 0700, which is why it looked harmless
+    here).
+    """
+    if not os.path.exists(appdata):
+        os.makedirs(appdata, mode=0o700)
+
+
+def tighten_profile_permissions(appdata):
+    """
+    Make an existing profile owner-only, and say what was changed.
+
+    The umask fix only governs files created from now on. A profile made by
+    any earlier version keeps the modes it was created with, and those are
+    bad: measured on a real installation, the directory was **0755**,
+    ``messages.dat`` -- the plaintext inbox and sent store -- was **0644**,
+    and a stale ``knownnodes.dat.pre-repair`` was **0666**.
+
+    Logged at warning rather than done silently, because a permission change
+    to a user's data directory is something they should be able to see and
+    reverse if it breaks a setup of their own.
+    """
+    if sys.platform.startswith('win') or not os.path.isdir(appdata):
+        return
+    try:
+        if stat.S_IMODE(os.stat(appdata).st_mode) & 0o077:
+            os.chmod(appdata, 0o700)
+            logger.warning(
+                'Tightened permissions on %s to 0700; it was readable by'
+                ' other users on this system.', appdata)
+    except OSError as err:
+        logger.warning('Could not tighten permissions on %s: %s', appdata, err)
+
+    try:
+        names = os.listdir(appdata)
+    except OSError:
+        return
+    for name in names:
+        if name not in SENSITIVE_FILES \
+                and not name.startswith(SENSITIVE_PREFIXES):
+            continue
+        path = os.path.join(appdata, name)
+        try:
+            if not os.path.isfile(path):
+                continue
+            mode = stat.S_IMODE(os.stat(path).st_mode)
+            if mode & 0o077:
+                os.chmod(path, mode & 0o700)
+                logger.warning(
+                    'Tightened permissions on %s from %o to %o; it was'
+                    ' readable by other users on this system.',
+                    path, mode, mode & 0o700)
+        except OSError as err:
+            logger.warning('Could not tighten permissions on %s: %s', path, err)
 
 
 def loadConfig():
@@ -111,13 +187,18 @@ def loadConfig():
                 'Creating new config files in same directory as program.')
         else:
             logger.info('Creating new config files in %s', state.appdata)
-            if not os.path.exists(state.appdata):
-                os.makedirs(state.appdata)
+            ensure_appdata_directory(state.appdata)
         if not sys.platform.startswith('win'):
             os.umask(0o077)
         config.save()
     else:
         updateConfig()
+    # Every start, not just the first: the umask governs only files created
+    # from now on, so a profile made by an earlier version keeps whatever
+    # modes it was given. Measured on a real installation: the directory
+    # 0755, messages.dat (the plaintext message store) 0644, and a stale
+    # knownnodes.dat.pre-repair 0666.
+    tighten_profile_permissions(state.appdata)
     config_ready.set()
 
 
