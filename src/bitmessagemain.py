@@ -200,8 +200,8 @@ class Main(object):
 
         try:
             opts, _ = getopt.getopt(
-                sys.argv[1:], "hcdft",
-                ["help", "curses", "daemon", "foreground", "test"])
+                sys.argv[1:], "hdft",
+                ["help", "daemon", "foreground", "test"])
 
         except getopt.GetoptError:
             self.usage()
@@ -216,8 +216,6 @@ class Main(object):
             elif opt in ("-f", "--foreground"):
                 daemon = True
                 foreground = True
-            elif opt in ("-c", "--curses"):
-                state.curses = True
             elif opt in ("-t", "--test"):
                 state.testmode = True
                 if os.path.isfile(os.path.join(
@@ -243,7 +241,7 @@ class Main(object):
         if daemon:
             state.enableGUI = False  # run without a UI
 
-        if state.enableGUI and not state.curses and not depends.check_pyqt():
+        if state.enableGUI and not depends.check_pyqt():
             sys.exit(
                 'PyBitmessage requires PyQt unless you want'
                 ' to run it as a daemon and interact with it'
@@ -251,10 +249,7 @@ class Main(object):
                 'http://www.riverbankcomputing.com/software/pyqt/download'
                 ' or by searching Google for \'PyQt Download\'.'
                 ' If you want to run in daemon mode, see '
-                'https://bitmessage.org/wiki/Daemon\n'
-                'You can also run PyBitmessage with'
-                ' the new curses interface by providing'
-                ' \'-c\' as a commandline argument.'
+                'https://bitmessage.org/wiki/Daemon'
             )
         # is the application already running?  If yes then exit.
         # Without the double fork there is no parent holding the lock, so
@@ -344,15 +339,8 @@ class Main(object):
             network.connectionpool.pool.connectToStream(1)
 
         if not daemon and state.enableGUI:
-            if state.curses:
-                if not depends.check_curses():
-                    sys.exit()
-                print('Running with curses')
-                import bitmessagecurses
-                bitmessagecurses.runwrapper()
-            else:
-                import bitmessageqt
-                bitmessageqt.run()
+            import bitmessageqt
+            bitmessageqt.run()
         else:
             config.remove_option('bitmessagesettings', 'dontconnect')
 
@@ -458,7 +446,6 @@ class Main(object):
         print('''
 Options:
   -h, --help            show this help message and exit
-  -c, --curses          use curses (text mode) interface
   -d, --daemon          run in daemon (background) mode
   -f, --foreground      run the daemon without detaching (containers,
                         process supervisors)

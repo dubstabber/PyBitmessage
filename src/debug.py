@@ -158,8 +158,10 @@ def configureLogging():
         },
     }
 
-    logging_config['loggers']['default'] = logging_config['loggers'][
-        'file_only' if '-c' in sys.argv else 'both']
+    # 'both' unconditionally: the 'file_only' branch existed so the curses
+    # UI would not have console output scribbled over its screen. The curses
+    # UI was removed in Phase 6.11.
+    logging_config['loggers']['default'] = logging_config['loggers']['both']
     logging.config.dictConfig(logging_config)
 
     return True, fail_msg

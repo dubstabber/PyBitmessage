@@ -97,5 +97,7 @@ def test_foreground_option_is_documented():
 
     with open(MAIN) as src:
         source = src.read()
-    assert '"hcdft"' in source
+    # 'c' left the getopt string with the curses UI in Phase 6.11.
+    assert '"hdft"' in source
+    assert 'curses' not in source
     assert '"foreground"' in source

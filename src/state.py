@@ -33,7 +33,6 @@ enableSTDIO = False
 """enable STDIO threads"""
 enableKivy = False
 """enable kivy app and test cases"""
-curses = False
 
 maximumNumberOfHalfOpenConnections = 0
 

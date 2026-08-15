@@ -328,9 +328,9 @@ def test_mandatory_dependency_check_never_probes_qt(monkeypatch):
     called = []
     monkeypatch.setattr(
         depends, 'check_pyqt', lambda: called.append('pyqt') or True)
-    monkeypatch.setattr(
-        depends, 'check_curses', lambda: called.append('curses') or True)
     depends.check_dependencies()
     assert called == []
     depends.check_dependencies(optional=True)
-    assert called == ['pyqt', 'curses']
+    # check_curses was the other optional probe; Phase 6.11 removed the
+    # curses UI, so PyQt is the only optional dependency left.
+    assert called == ['pyqt']

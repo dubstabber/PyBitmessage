@@ -72,6 +72,10 @@ IMPORTABLE_NOW = [
     "shutdown",
     "storage.sqlite",
     "storage.filesystem",
+    # RIPEMD160 for every Bitmessage address -- crypto-critical, and never
+    # import-tested until test_every_shipped_package_is_accounted_for
+    # noticed it was shipped but unlisted.
+    "fallback",
 ]
 
 
@@ -79,3 +83,117 @@ IMPORTABLE_NOW = [
 def test_module_imports_cleanly(module_name):
     """These import today and must keep importing through the port."""
     assert importlib.import_module(module_name) is not None
+
+
+# Packages we ship but deliberately do not import here, with the reason.
+# Anything else that pyproject.toml ships must be importable.
+SHIPPED_BUT_NOT_IMPORTED = {
+    # Needs a QApplication and the qt extra; covered by the GUI suite
+    # (QT_QPA_PLATFORM=offscreen pytest src/bitmessageqt/tests/).
+    "pybitmessage.bitmessageqt",
+    "pybitmessage.bitmessageqt.address_dialogs",
+    "pybitmessage.bitmessageqt.bitmessageui",
+    "pybitmessage.bitmessageqt.dialogs",
+    "pybitmessage.bitmessageqt.foldertree",
+    "pybitmessage.bitmessageqt.languagebox",
+    "pybitmessage.bitmessageqt.messagecompose",
+    "pybitmessage.bitmessageqt.messageview",
+    "pybitmessage.bitmessageqt.networkstatus",
+    "pybitmessage.bitmessageqt.newaddressdialog",
+    "pybitmessage.bitmessageqt.newchandialog",
+    "pybitmessage.bitmessageqt.safehtmlparser",
+    "pybitmessage.bitmessageqt.settings",
+    "pybitmessage.bitmessageqt.settingsmixin",
+    "pybitmessage.bitmessageqt.statusbar",
+    "pybitmessage.bitmessageqt.uisignaler",
+    "pybitmessage.bitmessageqt.utils",
+    "pybitmessage.bitmessageqt.widgets",
+    # Excluded from the main lockfile by design; its pins support nothing
+    # above Python 3.10 (see PLAN.md).
+    "pybitmessage.bitmessagekivy",
+    "pybitmessage.bitmessagekivy.baseclass",
+    # Translations are .ts/.qm data, not importable code.
+    "pybitmessage.translations",
+    # Test helpers and mock packages, exercised by the suites themselves.
+    "pybitmessage.tests",
+    "pybitmessage.mockbm",
+    # Plugins are loaded through importlib.metadata entry points and each
+    # may need an optional extra; plugins/plugin.py skips missing imports.
+    "pybitmessage.plugins",
+}
+
+
+def test_every_shipped_package_is_accounted_for():
+    """
+    The claim in this file's docstring -- "every module imports" -- must be
+    *enforced*, not asserted. It was neither: ``bitmessagecurses`` was
+    shipped in ``pyproject.toml``, advertised by the daemon's own usage
+    text, and could not be imported at all (``import ConfigParser``), while
+    every lint gate excluded it and this list simply omitted it. A tracker
+    with a hand-maintained omission list tracks nothing.
+
+    So: read the packages we actually ship, and require each one to be
+    either covered above or explicitly excused here with a reason.
+    """
+    import pathlib
+    import tomllib
+
+    root = pathlib.Path(__file__).resolve().parents[2]
+    with open(root / 'pyproject.toml', 'rb') as handle:
+        shipped = set(tomllib.load(handle)['tool']['setuptools']['packages'])
+
+    covered = {
+        'pybitmessage.' + name.split('.')[0] for name in IMPORTABLE_NOW}
+    covered |= {'pybitmessage'}
+    unaccounted = shipped - covered - SHIPPED_BUT_NOT_IMPORTED
+
+    assert not unaccounted, (
+        'these packages are shipped in pyproject.toml but neither import-'
+        'tested above nor excused in SHIPPED_BUT_NOT_IMPORTED: %s'
+        % sorted(unaccounted))
+
+
+def test_the_curses_ui_is_gone():
+    """
+    Phase 6.11 deleted it rather than porting it. It could not start in any
+    configuration -- ``import ConfigParser``, 19 py2 ``unicode()`` calls, and
+    an ``AttributeError`` in ``depends.check_curses`` -- and its most likely
+    failure was a *hang*, not an error: without pythondialog,
+    ``check_curses()`` returned False and ``bitmessagemain`` called a bare
+    ``sys.exit()`` while non-daemon threads were already running.
+
+    Asserted here so it cannot quietly come back half-ported.
+    """
+    with pytest.raises(ImportError):
+        importlib.import_module('bitmessagecurses')
+
+
+@pytest.mark.slow
+def test_the_curses_flag_exits_instead_of_hanging(tmp_path):
+    """
+    The worst part of the old behaviour, and the part a deletion has to be
+    checked for: `-c` did not fail, it *hung*. Without pythondialog,
+    ``check_curses()`` returned False and ``bitmessagemain`` called a bare
+    ``sys.exit()`` while ``sqlThread`` and ``objectProcessorThread`` were
+    already running with ``daemon = False``, so the interpreter waited on
+    them forever. Measured at rc=137 after a 30 s SIGKILL.
+
+    An unknown flag must now be rejected by getopt, promptly.
+    """
+    import os
+    import subprocess
+    import sys
+    import time
+
+    src = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__)))), 'src')
+    started = time.monotonic()
+    proc = subprocess.run(
+        [sys.executable, 'bitmessagemain.py', '-c'], cwd=src,
+        env=dict(os.environ, BITMESSAGE_HOME=str(tmp_path) + os.sep),
+        capture_output=True, timeout=60, check=False)
+
+    assert proc.returncode != 0
+    assert time.monotonic() - started < 30, 'it is still hanging'
+    assert b'Usage' in proc.stdout + proc.stderr

@@ -48,8 +48,6 @@ tor = ["stem>=1.8.2"]
 xdg = ["pyxdg"]
 # the Qt GUI (src/bitmessageqt) and qidenticon.py
 qt = ["PyQt6>=6.6; platform_machine == 'x86_64'"]
-# + the system 'dialog' binary (src/depends.py check_curses)
-curses = ["pythondialog"]
 
 [dependency-groups]
 dev = [
@@ -100,7 +98,6 @@ package-dir = {pybitmessage = "src"}
 # e.g. mockbm, backend and the kivy test data).
 packages = [
     "pybitmessage",
-    "pybitmessage.bitmessagecurses",
     "pybitmessage.bitmessagekivy",
     "pybitmessage.bitmessagekivy.baseclass",
     "pybitmessage.bitmessageqt",
@@ -154,7 +151,6 @@ ignore_errors = true
 [tool.pylint.main]
 init-hook = "import sys; sys.path.append('src')"
 ignore = [
-    "bitmessagecurses",
     "bitmessagekivy",
     "bitmessageqt",
     "messagetypes",
