@@ -42,4 +42,4 @@ keys.dat
 debug-output.txt
 
 # local upstream 0.6 checkout kept for side-by-side comparison; never commit it
-PyBitmessage-0.6-reference/
+references/
